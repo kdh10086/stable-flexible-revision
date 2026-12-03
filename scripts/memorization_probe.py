@@ -44,10 +44,12 @@ or
 
 
 def sample_candidates_from_rollouts(rollout_dir: Path, qmap: dict, tau: float,
-                                    max_per_bucket: int = 160, seed: int = 0):
+                                    max_per_bucket: int = 160, max_step: int = 200, seed: int = 0):
     buckets = {"bad": [], "good": []}
     for rf in sorted(rollout_dir.glob("step*.jsonl")):
         step = int(re.search(r"step(\d+)", rf.name).group(1))
+        if step > max_step:
+            continue
         for l in open(rf):
             r = json.loads(l)
             if not r.get("correct"):
@@ -115,7 +117,7 @@ def run_build(args):
     all_cands = []
     for item in args.conds:
         name, rdir = item.split("=", 1)
-        c = sample_candidates_from_rollouts(Path(rdir), qmap, args.tau, args.max_cand_per_bucket, args.seed)
+        c = sample_candidates_from_rollouts(Path(rdir), qmap, args.tau, args.max_cand_per_bucket, args.max_step, args.seed)
         for x in c:
             x["source"] = name
         all_cands.extend(c)
@@ -277,6 +279,7 @@ if __name__ == "__main__":
     b.add_argument("--judge_model", required=True)
     b.add_argument("--tau", type=float, default=0.25)
     b.add_argument("--max_cand_per_bucket", type=int, default=160)
+    b.add_argument("--max_step", type=int, default=200)
     b.add_argument("--gpu_mem", type=float, default=0.78)
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--out", required=True)

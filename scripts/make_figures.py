@@ -216,7 +216,7 @@ def make_fig4(results_dir: Path, runs_dir: Path, fig_dir: Path, tau: float = 0.2
     conds = [
         ("a_outcome", "A: Outcome only", "#2b6cb0"),
         ("b_penalize_all", "B: Penalize all", "#d64545"),
-        ("c_penalize_bad", "C: Penalize bad (ours)", "#2e8b57"),
+        ("c_penalize_bad", "C: Penalize bad", "#2e8b57"),
         ("d_cpmi_offset", "D: Signed CPMI offset", "#805ad5"),
     ]
     # Recompute good/bad at unified tau from rollouts or train_log
@@ -261,22 +261,29 @@ def make_fig4(results_dir: Path, runs_dir: Path, fig_dir: Path, tau: float = 0.2
     if has_eval:
         ev = json.loads(e3_eval_path.read_text())["runs"]
         bot = axes[1]
-        order = [("base", "Base", "#718096"), ("a_outcome", "A: Outcome", "#2b6cb0"),
-                 ("b_penalize_all", "B: Pen. All", "#d64545"), ("c_penalize_bad", "C: Pen. Bad", "#2e8b57"),
-                 ("d_cpmi_offset", "D: Signed Δ", "#805ad5")]
+        order = [
+            ("base", "Base", "#718096"),
+            ("a_outcome", "A\nOutcome", "#2b6cb0"),
+            ("b_penalize_all", "B\nPen. All", "#d64545"),
+            ("c_penalize_bad", "C\nPen. Bad", "#2e8b57"),
+            ("d_cpmi_offset", "D\nSigned Δ", "#805ad5"),
+        ]
         order = [o for o in order if o[0] in ev]
         xs = np.arange(len(order))
-        for ax, metric, title, scale, fmt in [
-            (bot[0], "acc", "D. Test Accuracy (1,000q × 4)", 100.0, "{:.1f}%"),
-            (bot[1], "bad_per_rollout", f"E. Test Bad Retractions (Δ ≤ {tau})", 1.0, "{:.2f}"),
-            (bot[2], "good_per_rollout", f"F. Test Good Retractions (Δ > {tau})", 1.0, "{:.2f}"),
+        for ax, metric, ylabel, title, scale, fmt in [
+            (bot[0], "acc", "Test accuracy (%)", "D. Test Accuracy (1,000q × 4)", 100.0, "{:.1f}%"),
+            (bot[1], "bad_per_rollout", "Bad / rollout", f"E. Test Bad Retractions (Δ ≤ {tau})", 1.0, "{:.2f}"),
+            (bot[2], "good_per_rollout", "Good / rollout", f"F. Test Good Retractions (Δ > {tau})", 1.0, "{:.2f}"),
         ]:
             ms = [ev[k][metric]["mean"] * scale for k, _, _ in order]
             lo = [(ev[k][metric]["mean"] - ev[k][metric]["ci95"][0]) * scale for k, _, _ in order]
             hi = [(ev[k][metric]["ci95"][1] - ev[k][metric]["mean"]) * scale for k, _, _ in order]
+            ymax = max(m + h for m, h in zip(ms, hi))
             ax.bar(xs, ms, yerr=[lo, hi], capsize=4, color=[c for _, _, c in order], width=0.56, alpha=0.9)
             for xi, m, hi_i in zip(xs, ms, hi):
-                ax.text(xi, m + hi_i + (0.8 if scale > 1 else 0.08), fmt.format(m), ha="center", va="bottom", fontsize=8.5)
+                ax.text(xi, m + hi_i + ymax * 0.025, fmt.format(m), ha="center", va="bottom", fontsize=8.5)
+            ax.set_ylim(0, ymax * 1.18)
+            ax.set_ylabel(ylabel)
             ax.set_xticks(xs); ax.set_xticklabels([lbl for _, lbl, _ in order], fontsize=9)
             ax.set_title(title)
 

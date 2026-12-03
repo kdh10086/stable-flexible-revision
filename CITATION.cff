@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this repository, please cite it as below along with the upstream works listed in NOTICE."
+title: "stable-flexible-revision: Good vs. Bad Self-Retractions in Outcome-Reward RL"
+type: software
+authors:
+  - family-names: Kim
+    given-names: Dohyeong
+date-released: 2026-12-03
+repository-code: "https://github.com/kdh10086/stable-flexible-revision"
+license: MIT
+keywords:
+  - reinforcement-learning
+  - process-reward-models
+  - self-correction
+  - grpo
+  - large-language-models
