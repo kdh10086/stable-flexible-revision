@@ -1,0 +1,193 @@
+{
+ "n_questions": 1000,
+ "n_rollouts": 8000,
+ "tau": 0.05,
+ "accuracy": 0.505125,
+ "format_ok": 0.8365,
+ "truncated": 0.163875,
+ "mean_tokens": 522.312875,
+ "questions_no_negative": 233,
+ "rollouts_with_retraction": 0.987,
+ "correct_n": 4041,
+ "correct_with_retraction": 0.9755011135857461,
+ "correct_episodes_per_rollout": 4.08042563721851,
+ "correct_bad_per_rollout": 2.388765157139322,
+ "correct_good_per_rollout": 1.6916604800791883,
+ "incorrect_n": 3959,
+ "incorrect_with_retraction": 0.9987370548118212,
+ "incorrect_episodes_per_rollout": 8.870674412730487,
+ "incorrect_bad_per_rollout": 5.329881283152311,
+ "incorrect_good_per_rollout": 3.5407931295781765,
+ "n_episodes": 51608,
+ "delta_quantiles": {
+  "5": -0.5040152370929718,
+  "10": -0.2922714683227241,
+  "25": -0.09382270462810993,
+  "50": 0.009331709501566365,
+  "75": 0.15406722016632557,
+  "90": 0.4637621823698283,
+  "95": 0.8184081435203546
+ },
+ "kind_counts": {
+  "harmful": 16700,
+  "good": 20854,
+  "idle": 14054
+ },
+ "kind_by_tau": {
+  "0.0": {
+   "good": 28252,
+   "idle": 13,
+   "harmful": 23343
+  },
+  "0.02": {
+   "good": 24440,
+   "idle": 7041,
+   "harmful": 20127
+  },
+  "0.05": {
+   "good": 20854,
+   "idle": 14054,
+   "harmful": 16700
+  },
+  "0.1": {
+   "good": 16319,
+   "idle": 22852,
+   "harmful": 12437
+  },
+  "0.2": {
+   "good": 10803,
+   "idle": 33269,
+   "harmful": 7536
+  }
+ },
+ "by_marker": {
+  "wait": {
+   "n": 38500,
+   "mean_delta": 0.08709970914541162,
+   "good_frac": 0.41812987012987013
+  },
+  "no,": {
+   "n": 4422,
+   "mean_delta": 0.01830176511315512,
+   "good_frac": 0.3466757123473541
+  },
+  "let me think again": {
+   "n": 2982,
+   "mean_delta": 0.04959475664751412,
+   "good_frac": 0.3950368879946345
+  },
+  "or maybe": {
+   "n": 2268,
+   "mean_delta": 0.01790755533859094,
+   "good_frac": 0.36067019400352734
+  },
+  "maybe it's": {
+   "n": 1210,
+   "mean_delta": 0.08588918738685852,
+   "good_frac": 0.41652892561983473
+  },
+  "let me double-check": {
+   "n": 595,
+   "mean_delta": 0.01084878811436757,
+   "good_frac": 0.29747899159663865
+  },
+  "or was it": {
+   "n": 398,
+   "mean_delta": 0.042884210911972837,
+   "good_frac": 0.32160804020100503
+  },
+  "maybe i'm": {
+   "n": 354,
+   "mean_delta": 0.021982276963431222,
+   "good_frac": 0.3333333333333333
+  },
+  "or is it": {
+   "n": 232,
+   "mean_delta": 0.005297252820322803,
+   "good_frac": 0.3275862068965517
+  },
+  "let me verify": {
+   "n": 230,
+   "mean_delta": 0.06715191662403966,
+   "good_frac": 0.41304347826086957
+  },
+  "no.": {
+   "n": 211,
+   "mean_delta": 0.018814383018190772,
+   "good_frac": 0.2843601895734597
+  },
+  "maybe it was": {
+   "n": 68,
+   "mean_delta": 0.05346646287759322,
+   "good_frac": 0.36764705882352944
+  },
+  "i might be mixing": {
+   "n": 35,
+   "mean_delta": -0.015100412180069744,
+   "good_frac": 0.34285714285714286
+  },
+  "actually": {
+   "n": 34,
+   "mean_delta": 0.04910413931170948,
+   "good_frac": 0.3235294117647059
+  },
+  "that's not right": {
+   "n": 28,
+   "mean_delta": 0.0010641745684552006,
+   "good_frac": 0.39285714285714285
+  },
+  "hold on": {
+   "n": 27,
+   "mean_delta": -0.05193201192149125,
+   "good_frac": 0.25925925925925924
+  },
+  "i might be wrong": {
+   "n": 8,
+   "mean_delta": 0.002541841319498417,
+   "good_frac": 0.375
+  },
+  "i might be confusing": {
+   "n": 3,
+   "mean_delta": -0.0839958183185369,
+   "good_frac": 0.0
+  },
+  "i'm mixing": {
+   "n": 2,
+   "mean_delta": -0.26964679174125195,
+   "good_frac": 0.0
+  },
+  "let me correct": {
+   "n": 1,
+   "mean_delta": -0.04040980339050293,
+   "good_frac": 0.0
+  }
+ },
+ "acc_by_bad_count": {
+  "0": {
+   "n": 795,
+   "acc": 0.8402515723270441
+  },
+  "1": {
+   "n": 1399,
+   "acc": 0.7469621157969979
+  },
+  "2": {
+   "n": 1310,
+   "acc": 0.7038167938931298
+  },
+  "3": {
+   "n": 4496,
+   "acc": 0.3127224199288256
+  }
+ },
+ "acc_ci_by_has_bad": {
+  "no_bad": [
+   0.8150943396226416,
+   0.8654088050314466
+  ],
+  "has_bad": [
+   0.45621096460791116,
+   0.47897640527411517
+  ]
+ }
+}

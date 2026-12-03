@@ -21,6 +21,7 @@ ap.add_argument("--shard", type=int, default=0)
 ap.add_argument("--num_shards", type=int, default=1)
 ap.add_argument("--max_negs", type=int, default=4)
 ap.add_argument("--max_episodes", type=int, default=12, help="per rollout cap (cost guard)")
+ap.add_argument("--mode", choices=("exact_complement", "static_cpmi"), default="exact_complement")
 args = ap.parse_args()
 
 neg_pool = {}
@@ -29,7 +30,7 @@ if args.negatives:
         r = json.loads(l)
         neg_pool[r["qid"]] = r["negatives"]
 
-scorer = CPMIScorer(args.model)
+scorer = CPMIScorer(args.model, mode=args.mode)
 t0 = time.time()
 n_ep = 0
 with open(args.rollouts) as fin, open(args.out, "w") as fout:
@@ -50,7 +51,8 @@ with open(args.rollouts) as fin, open(args.out, "w") as fout:
             think_end = text.find("</think>")
             region = text if think_end < 0 else text[:think_end]
             eps = find_episodes(region)[: args.max_episodes]
-            scores = scorer.score_rollout(q["prompt"], text, [(e.start, e.end) for e in eps], q["value"], negs)
+            scores = scorer.score_rollout(q["prompt"], text, [(e.start, e.end) for e in eps],
+                                          q["value"], negs, aliases=q.get("aliases"))
             n_ep += len(eps)
             out_rolls.append({
                 "correct": r["correct"], "format_ok": r["format_ok"], "reward": r["reward"],
@@ -63,6 +65,6 @@ with open(args.rollouts) as fin, open(args.out, "w") as fout:
                                "negatives": negs, "n_negs": len(negs), "rollouts": out_rolls},
                               ensure_ascii=False) + "\n")
         fout.flush()
-        if qi % 50 == 0:
+        if (qi // args.num_shards) % 25 == 0:
             print(f"q{qi} episodes={n_ep} {time.time() - t0:.0f}s", flush=True)
 print(f"done episodes={n_ep} {time.time() - t0:.0f}s", flush=True)

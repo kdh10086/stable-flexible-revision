@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from vllm import LLM, SamplingParams
+from vllm.lora.request import LoRARequest
 
 from sfr.data import load
 from sfr.prompts import chat_prompt
@@ -16,6 +17,8 @@ from sfr.reward import outcome_reward
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", required=True)
+ap.add_argument("--lora", default=None)
+ap.add_argument("--max_lora_rank", type=int, default=32)
 ap.add_argument("--data", required=True)
 ap.add_argument("--out", required=True)
 ap.add_argument("--start", type=int, default=0)
@@ -30,15 +33,19 @@ ap.add_argument("--gpu_mem", type=float, default=0.85)
 args = ap.parse_args()
 
 rows = load(args.data)[args.start: args.start + args.limit]
-llm = LLM(model=args.model, dtype="bfloat16", gpu_memory_utilization=args.gpu_mem,
-          max_model_len=4096, seed=args.seed, enable_prefix_caching=True)
+llm_kw = dict(model=args.model, dtype="bfloat16", gpu_memory_utilization=args.gpu_mem,
+              max_model_len=4096, seed=args.seed, enable_prefix_caching=True)
+if args.lora:
+    llm_kw.update(enable_lora=True, max_lora_rank=args.max_lora_rank, max_loras=1)
+llm = LLM(**llm_kw)
 tok = llm.get_tokenizer()
 prompts = [chat_prompt(tok, r["question"]) for r in rows]
 sp = SamplingParams(n=args.n, temperature=args.temperature, top_p=args.top_p, top_k=-1,
                     repetition_penalty=args.repetition_penalty, max_tokens=args.max_tokens,
                     seed=args.seed)
+lreq = LoRARequest("eval_lora", 1, args.lora) if args.lora else None
 t0 = time.time()
-outs = llm.generate(prompts, sp)
+outs = llm.generate(prompts, sp, lora_request=lreq)
 dt = time.time() - t0
 Path(args.out).parent.mkdir(parents=True, exist_ok=True)
 n_tok = 0

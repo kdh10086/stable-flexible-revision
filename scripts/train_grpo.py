@@ -44,8 +44,9 @@ ap.add_argument("--lr", type=float, default=1e-5)
 ap.add_argument("--lora_r", type=int, default=32)
 ap.add_argument("--lora_alpha", type=int, default=64)
 ap.add_argument("--lam", type=float, default=1.0)
-ap.add_argument("--tau", type=float, default=0.0)
+ap.add_argument("--tau", type=float, default=0.25)
 ap.add_argument("--scale", type=float, default=1.0)
+ap.add_argument("--score_mode", choices=("exact_complement", "static_cpmi"), default="exact_complement")
 ap.add_argument("--micro_bs", type=int, default=4)
 ap.add_argument("--n_ckpt", type=int, default=8)
 ap.add_argument("--vllm_mem", type=float, default=0.30)
@@ -74,7 +75,7 @@ policy = get_peft_model(base, LoraConfig(
     r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM",
     target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]))
 opt = torch.optim.AdamW([p for p in policy.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.0)
-scorer = CPMIScorer(model=policy, tokenizer=tok)
+scorer = CPMIScorer(model=policy, tokenizer=tok, mode=args.score_mode)
 adapter_dir = out / "adapter_latest"
 
 n_steps = math.ceil(len(data) / args.batch_q)
@@ -87,12 +88,15 @@ log_f = open(out / "train_log.jsonl", "a")
 
 
 def char_spans(text, ids):
+    ids = list(ids)
     enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
-    if enc["input_ids"] == list(ids):
+    if enc["input_ids"] == ids:
         return enc["offset_mapping"]
+    if ids and ids[-1] == tok.eos_token_id and enc["input_ids"] == ids[:-1]:
+        return enc["offset_mapping"] + [(len(text), len(text))]
     spans, prev = [], 0
     for k in range(len(ids)):
-        cur = len(tok.decode(ids[: k + 1]))
+        cur = len(tok.decode(ids[: k + 1], skip_special_tokens=True))
         spans.append((prev, cur)); prev = cur
     return spans
 
@@ -110,23 +114,25 @@ for step in range(1, n_steps + 1):
     samples, recs = [], []
     with policy.disable_adapter():
         for q, o in zip(batch, outs):
-            rolls = [(c.text, list(c.token_ids), outcome_reward(c.text, q["aliases"])) for c in o.outputs]
+            rolls = [(c.text, list(c.token_ids), c.finish_reason, outcome_reward(c.text, q["aliases"])) for c in o.outputs]
             negs, seen = [], set()
-            for a in neg_pool.get(q["qid"], []) + [sc["answer"] for _, _, sc in rolls if sc["format_ok"] and not sc["correct"] and sc["answer"]]:
+            for a in neg_pool.get(q["qid"], []) + [sc["answer"] for _, _, _, sc in rolls if sc["format_ok"] and not sc["correct"] and sc["answer"]]:
                 k = normalize(a)
                 if k and k not in seen and not is_correct(a, q["aliases"]):
                     seen.add(k); negs.append(a)
             negs = negs[:4]
-            advs = group_advantages([sc["reward"] for _, _, sc in rolls])
-            for (text, ids, sc), adv in zip(rolls, advs):
+            advs = group_advantages([sc["reward"] for _, _, _, sc in rolls])
+            for (text, ids, fin, sc), adv in zip(rolls, advs):
                 te = text.find("</think>")
                 eps = find_episodes(text if te < 0 else text[:te])[:12]
                 spans = [(e.start, e.end) for e in eps]
-                deltas = [s.delta for s in scorer.score_rollout(o.prompt, text, spans, q["value"], negs)]
+                deltas = [s.delta for s in scorer.score_rollout(o.prompt, text, spans, q["value"], negs,
+                                                                aliases=q.get("aliases"))]
                 offs = span_offsets(args.condition, deltas, args.lam, args.tau, args.scale)
                 tadv = token_advantages(len(ids), char_spans(text, ids), float(adv), spans, offs)
                 samples.append((list(o.prompt_token_ids), ids, tadv))
                 recs.append({"qid": q["qid"], "text": text, "answer": sc["answer"], "correct": sc["correct"],
+                             "format_ok": sc["format_ok"], "finish": fin,
                              "reward": sc["reward"], "adv": float(adv), "n_tokens": len(ids),
                              "episodes": [{"start": e.start, "end": e.end, "marker": e.marker, "delta": d, "offset": f}
                                           for e, d, f in zip(eps, deltas, offs)]})
@@ -153,7 +159,7 @@ for step in range(1, n_steps + 1):
         a = adv[:, 1:]
         loss = -(a * logp).sum() / n_resp
         loss.backward()
-        loss_sum += float(loss)
+        loss_sum += float(loss.detach())
         del logits, logp
     gnorm = float(torch.nn.utils.clip_grad_norm_([p for p in policy.parameters() if p.requires_grad], 1.0))
     opt.step()
@@ -164,11 +170,19 @@ for step in range(1, n_steps + 1):
 
     eps_all = [e for r in recs for e in r["episodes"]]
     good = sum(1 for e in eps_all if e["delta"] > args.tau)
+    harmful = sum(1 for e in eps_all if e["delta"] < -args.tau)
+    idle = len(eps_all) - good - harmful
     entry = {"step": step, "reward": float(np.mean([r["reward"] for r in recs])),
              "acc": float(np.mean([r["correct"] for r in recs])),
+             "format_ok": float(np.mean([r["format_ok"] for r in recs])),
+             "truncated": float(np.mean([r["finish"] == "length" for r in recs])),
              "len": float(np.mean([r["n_tokens"] for r in recs])),
              "episodes_per_rollout": len(eps_all) / len(recs),
-             "good_per_rollout": good / len(recs), "bad_per_rollout": (len(eps_all) - good) / len(recs),
+             "good_per_rollout": good / len(recs),
+             "bad_per_rollout": (len(eps_all) - good) / len(recs),
+             "idle_per_rollout": idle / len(recs),
+             "harmful_per_rollout": harmful / len(recs),
+             "mean_delta": float(np.mean([e["delta"] for e in eps_all])) if eps_all else 0.0,
              "loss": loss_sum, "grad_norm": gnorm, "t_gen": round(t_gen, 1), "t_score": round(t_score, 1),
              "t_step": round(t_all, 1)}
     log_f.write(json.dumps(entry) + "\n"); log_f.flush()
