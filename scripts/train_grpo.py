@@ -43,9 +43,10 @@ ap.add_argument("--max_tokens", type=int, default=1024)
 ap.add_argument("--lr", type=float, default=1e-5)
 ap.add_argument("--lora_r", type=int, default=32)
 ap.add_argument("--lora_alpha", type=int, default=64)
-ap.add_argument("--lam", type=float, default=1.0)
+ap.add_argument("--lam", type=float, default=0.35)
 ap.add_argument("--tau", type=float, default=0.25)
-ap.add_argument("--scale", type=float, default=1.0)
+ap.add_argument("--scale", type=float, default=2.0)
+ap.add_argument("--kl_coef", type=float, default=0.04, help="Schulman k3 KL penalty vs frozen base")
 ap.add_argument("--score_mode", choices=("exact_complement", "static_cpmi"), default="exact_complement")
 ap.add_argument("--micro_bs", type=int, default=4)
 ap.add_argument("--n_ckpt", type=int, default=8)
@@ -152,24 +153,40 @@ for step in range(start_step + 1, n_steps + 1):
     n_resp = sum(len(ids) for _, ids, _ in samples)
     opt.zero_grad(set_to_none=True)
     loss_sum = 0.0
+    kl_sum = 0.0
     for i in range(0, len(samples), args.micro_bs):
         mb = samples[i: i + args.micro_bs]
         L = max(len(p) + len(r) for p, r, _ in mb)
         ids = torch.full((len(mb), L), tok.pad_token_id, dtype=torch.long)
         att = torch.zeros((len(mb), L), dtype=torch.long)
         adv = torch.zeros((len(mb), L), dtype=torch.float32)
+        rmask = torch.zeros((len(mb), L), dtype=torch.float32)
         for j, (p, r, a) in enumerate(mb):
             n = len(p) + len(r)
             ids[j, :n] = torch.tensor(p + r); att[j, :n] = 1
             adv[j, len(p): n] = torch.from_numpy(a)
-        ids, att, adv = ids.cuda(), att.cuda(), adv.cuda()
+            rmask[j, len(p): n] = 1.0
+        ids, att, adv, rmask = ids.cuda(), att.cuda(), adv.cuda(), rmask.cuda()
         logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1].float()
         logp = torch.log_softmax(logits, dim=-1).gather(-1, ids[:, 1:].unsqueeze(-1)).squeeze(-1)
+        del logits
         a = adv[:, 1:]
-        loss = -(a * logp).sum() / n_resp
+        pg_loss = -(a * logp).sum() / n_resp
+        if args.kl_coef > 0.0:
+            with torch.no_grad(), policy.disable_adapter():
+                ref_logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1].float()
+                ref_logp = torch.log_softmax(ref_logits, dim=-1).gather(-1, ids[:, 1:].unsqueeze(-1)).squeeze(-1)
+                del ref_logits
+            diff = (ref_logp - logp).clamp(-10.0, 10.0)
+            kl_tok = torch.exp(diff) - diff - 1.0
+            kl_loss = (kl_tok * rmask[:, 1:]).sum() / n_resp
+            loss = pg_loss + args.kl_coef * kl_loss
+            kl_sum += float(kl_loss.detach())
+        else:
+            loss = pg_loss
         loss.backward()
         loss_sum += float(loss.detach())
-        del logits, logp
+        del logp
     gnorm = float(torch.nn.utils.clip_grad_norm_([p for p in policy.parameters() if p.requires_grad], 1.0))
     opt.step()
     policy.save_pretrained(str(adapter_dir))
@@ -192,7 +209,7 @@ for step in range(start_step + 1, n_steps + 1):
              "idle_per_rollout": idle / len(recs),
              "harmful_per_rollout": harmful / len(recs),
              "mean_delta": float(np.mean([e["delta"] for e in eps_all])) if eps_all else 0.0,
-             "loss": loss_sum, "grad_norm": gnorm, "t_gen": round(t_gen, 1), "t_score": round(t_score, 1),
+             "kl": kl_sum, "loss": loss_sum, "grad_norm": gnorm, "t_gen": round(t_gen, 1), "t_score": round(t_score, 1),
              "t_step": round(t_all, 1)}
     log_f.write(json.dumps(entry) + "\n"); log_f.flush()
     with open(out / "rollouts" / f"step{step:04d}.jsonl", "w") as f:
