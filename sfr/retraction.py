@@ -63,7 +63,7 @@ def find_episodes(thinking: str, max_sentences: int = 3) -> List[Episode]:
         while j < len(sents) and j - i < max_sentences and not is_marker[j]:
             j += 1
         s, e = sents[i][0], sents[j - 1][1]
-        m = _MARKER_RE.match(thinking[s:e].lstrip())
-        eps.append(Episode(start=s, end=e, marker=m.group(0).lower(), text=thinking[s:e]))
+        m = _MARKER_RE.match(thinking[sents[i][0]: sents[i][1]].lstrip())
+        eps.append(Episode(start=s, end=e, marker=(m.group(0).lower() if m else "retract"), text=thinking[s:e]))
         i = j
     return eps

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, PeftModel, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from vllm import LLM, SamplingParams
 from vllm.lora.request import LoRARequest
@@ -52,6 +52,7 @@ ap.add_argument("--n_ckpt", type=int, default=8)
 ap.add_argument("--vllm_mem", type=float, default=0.30)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--max_steps", type=int, default=-1, help="debug: stop early")
+ap.add_argument("--resume", action="store_true", help="resume from adapter_latest & train_log.jsonl")
 args = ap.parse_args()
 
 random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
@@ -71,12 +72,20 @@ llm = LLM(model=args.model, dtype="bfloat16", gpu_memory_utilization=args.vllm_m
 base = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, attn_implementation="sdpa").cuda()
 base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 base.enable_input_require_grads()
-policy = get_peft_model(base, LoraConfig(
-    r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM",
-    target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]))
+adapter_dir = out / "adapter_latest"
+start_step = 0
+if args.resume and adapter_dir.exists() and (out / "train_log.jsonl").exists():
+    prev_logs = [json.loads(l) for l in open(out / "train_log.jsonl") if l.strip()]
+    if prev_logs:
+        start_step = prev_logs[-1]["step"]
+    policy = PeftModel.from_pretrained(base, str(adapter_dir), is_trainable=True)
+    print(f"resumed from step {start_step} ({adapter_dir})", flush=True)
+else:
+    policy = get_peft_model(base, LoraConfig(
+        r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM",
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]))
 opt = torch.optim.AdamW([p for p in policy.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.0)
 scorer = CPMIScorer(model=policy, tokenizer=tok, mode=args.score_mode)
-adapter_dir = out / "adapter_latest"
 
 n_steps = math.ceil(len(data) / args.batch_q)
 if args.max_steps > 0:
@@ -101,7 +110,7 @@ def char_spans(text, ids):
     return spans
 
 
-for step in range(1, n_steps + 1):
+for step in range(start_step + 1, n_steps + 1):
     t0 = time.time()
     batch = data[(step - 1) * args.batch_q: step * args.batch_q]
     prompts = [chat_prompt(tok, q["question"]) for q in batch]
