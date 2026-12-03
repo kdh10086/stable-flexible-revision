@@ -1,0 +1,38 @@
+{
+ "model": "/DATA/tmluser4/GUIDE-goal-drift/models/weights/gemma-4-31B-it",
+ "tau": 0.25,
+ "n_total": 100,
+ "n_valid": 100,
+ "binary_agreement": 0.56,
+ "binary_kappa": 0.12,
+ "three_way_agreement": 0.4,
+ "strong_margin_n": 78,
+ "strong_margin_binary_agreement": 0.5513,
+ "confusion_2x2": {
+  "cpmi_bad__judge_bad": 37,
+  "cpmi_bad__judge_good": 13,
+  "cpmi_good__judge_bad": 31,
+  "cpmi_good__judge_good": 19
+ },
+ "confusion_3x3": {
+  "cpmi_good__judge_good": 19,
+  "cpmi_good__judge_harmful": 6,
+  "cpmi_good__judge_idle": 25,
+  "cpmi_harmful__judge_good": 4,
+  "cpmi_harmful__judge_harmful": 9,
+  "cpmi_harmful__judge_idle": 12,
+  "cpmi_idle__judge_good": 9,
+  "cpmi_idle__judge_harmful": 4,
+  "cpmi_idle__judge_idle": 12
+ },
+ "by_cpmi_kind_judge_good_rate": {
+  "good": 0.38,
+  "idle": 0.36,
+  "harmful": 0.16
+ },
+ "by_cpmi_kind_judge_harmful_rate": {
+  "good": 0.12,
+  "idle": 0.16,
+  "harmful": 0.36
+ }
+}
