@@ -1,0 +1,16 @@
+stable-flexible-revision
+========================
+
+This project re-implements ideas from the following works. No source files were copied
+unless stated below; each module names the work it follows.
+
+- Atmakuru & Goyal (2026), "LLMs Memorize Their Own Hallucinations During Post-Training",
+  arXiv:2611.26863. TriviaQA prompt (Figure 9), outcome reward, GRPO setting and the
+  memorization score. Public checkpoints: https://huggingface.co/6Anirudh/triviaQA-4B-steps
+- Lee et al. (2026), "Efficient Process Reward Modeling via Contrastive Mutual Information",
+  ACL 2026 (https://aclanthology.org/2026.acl-long.1744/). Contrastive step score (sfr/cpmi.py).
+  Reference code: https://github.com/nakyungLee20/CPMI (no license file; formula re-implemented).
+- Step-wise Rubric Rewards for LLM Reasoning (SRaR), arXiv:2605.17291 (NeurIPS 2026).
+  Decoupled outcome + step advantage (sfr/advantage.py), following
+  https://github.com/akarinmoe/SRaR recipe/SRaR/srar_advantage.py (Apache-2.0).
+- Lightman et al. (2023), "Let's Verify Step by Step" (process reward models).

@@ -1,0 +1,59 @@
+"""Sample reasoning rollouts with vLLM and score them with the outcome reward.
+
+Training-rollout settings follow Atmakuru & Goyal (2026): 8 samples, temperature 0.7,
+max 1,024 new tokens. Top-p/top-k are set explicitly so vLLM does not inherit the
+model's generation_config defaults."""
+import argparse
+import json
+import time
+from pathlib import Path
+
+from vllm import LLM, SamplingParams
+
+from sfr.data import load
+from sfr.prompts import chat_prompt
+from sfr.reward import outcome_reward
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--model", required=True)
+ap.add_argument("--data", required=True)
+ap.add_argument("--out", required=True)
+ap.add_argument("--start", type=int, default=0)
+ap.add_argument("--limit", type=int, default=1000)
+ap.add_argument("--n", type=int, default=8)
+ap.add_argument("--temperature", type=float, default=0.7)
+ap.add_argument("--top_p", type=float, default=1.0)
+ap.add_argument("--repetition_penalty", type=float, default=1.0)
+ap.add_argument("--max_tokens", type=int, default=1024)
+ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--gpu_mem", type=float, default=0.85)
+args = ap.parse_args()
+
+rows = load(args.data)[args.start: args.start + args.limit]
+llm = LLM(model=args.model, dtype="bfloat16", gpu_memory_utilization=args.gpu_mem,
+          max_model_len=4096, seed=args.seed, enable_prefix_caching=True)
+tok = llm.get_tokenizer()
+prompts = [chat_prompt(tok, r["question"]) for r in rows]
+sp = SamplingParams(n=args.n, temperature=args.temperature, top_p=args.top_p, top_k=-1,
+                    repetition_penalty=args.repetition_penalty, max_tokens=args.max_tokens,
+                    seed=args.seed)
+t0 = time.time()
+outs = llm.generate(prompts, sp)
+dt = time.time() - t0
+Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+n_tok = 0
+with open(args.out, "w") as f:
+    for r, p, o in zip(rows, prompts, outs):
+        rolls = []
+        for c in o.outputs:
+            n_tok += len(c.token_ids)
+            sc = outcome_reward(c.text, r["aliases"])
+            rolls.append({"text": c.text, "n_tokens": len(c.token_ids), "finish": c.finish_reason,
+                          **{k: sc[k] for k in ("answer", "format_ok", "correct", "reward")}})
+        f.write(json.dumps({**r, "prompt": p, "rollouts": rolls}, ensure_ascii=False) + "\n")
+meta = {"model": args.model, "data": args.data, "start": args.start, "limit": args.limit,
+        "n": args.n, "temperature": args.temperature, "top_p": args.top_p,
+        "repetition_penalty": args.repetition_penalty, "max_tokens": args.max_tokens,
+        "seed": args.seed, "seconds": round(dt, 1), "generated_tokens": n_tok}
+Path(args.out + ".meta.json").write_text(json.dumps(meta, indent=1))
+print(json.dumps(meta))
