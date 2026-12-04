@@ -50,6 +50,26 @@ def sentences(text: str):
             yield s + lead, e
 
 
+def body_start_offset(ep_text: str) -> int:
+    """Char offset inside `ep_text` immediately after any leading retraction marker chain
+    (e.g. 'But wait, maybe it's ', 'Wait, no, ') and trailing punctuation/whitespace."""
+    pos = 0
+    while True:
+        start = pos
+        m1 = _LEAD_RE.match(ep_text[pos:])
+        if m1:
+            pos += m1.end()
+        m2 = _MARKER_BODY_RE.match(ep_text[pos:])
+        if not m2:
+            pos = start
+            break
+        pos += m2.end()
+        m3 = re.match(r"[\s,.:;!?—-]+", ep_text[pos:])
+        if m3:
+            pos += m3.end()
+    return pos
+
+
 def find_episodes(thinking: str, max_sentences: int = 3) -> List[Episode]:
     sents = list(sentences(thinking))
     is_marker = [bool(_MARKER_RE.match(thinking[s:e].lstrip())) for s, e in sents]

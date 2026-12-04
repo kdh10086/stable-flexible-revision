@@ -22,11 +22,11 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from vllm import LLM, SamplingParams
 from vllm.lora.request import LoRARequest
 
-from sfr.advantage import CONDITIONS, group_advantages, span_offsets, token_advantages
+from sfr.advantage import CONDITIONS, batch_span_offsets, group_advantages, token_advantages
 from sfr.cpmi import CPMIScorer
 from sfr.data import load
 from sfr.prompts import chat_prompt
-from sfr.retraction import find_episodes
+from sfr.retraction import body_start_offset, find_episodes
 from sfr.reward import is_correct, normalize, outcome_reward
 
 ap = argparse.ArgumentParser()
@@ -121,7 +121,7 @@ for step in range(start_step + 1, n_steps + 1):
 
     # ---- rewards, episodes, contributions (frozen initial model) ----
     policy.eval()
-    samples, recs = [], []
+    batch_items = []
     with policy.disable_adapter():
         for q, o in zip(batch, outs):
             rolls = [(c.text, list(c.token_ids), c.finish_reason, outcome_reward(c.text, q["aliases"])) for c in o.outputs]
@@ -138,14 +138,29 @@ for step in range(start_step + 1, n_steps + 1):
                 spans = [(e.start, e.end) for e in eps]
                 deltas = [s.delta for s in scorer.score_rollout(o.prompt, text, spans, q["value"], negs,
                                                                 aliases=q.get("aliases"))]
-                offs = span_offsets(args.condition, deltas, args.lam, args.tau, args.scale)
-                tadv = token_advantages(len(ids), char_spans(text, ids), float(adv), spans, offs)
-                samples.append((list(o.prompt_token_ids), ids, tadv))
-                recs.append({"qid": q["qid"], "text": text, "answer": sc["answer"], "correct": sc["correct"],
-                             "format_ok": sc["format_ok"], "finish": fin,
-                             "reward": sc["reward"], "adv": float(adv), "n_tokens": len(ids),
-                             "episodes": [{"start": e.start, "end": e.end, "marker": e.marker, "delta": d, "offset": f}
-                                          for e, d, f in zip(eps, deltas, offs)]})
+                batch_items.append((q, o, text, ids, fin, sc, float(adv), eps, spans, deltas))
+    batch_offs = batch_span_offsets(
+        args.condition,
+        [it[9] for it in batch_items],
+        args.lam,
+        args.tau,
+        args.scale,
+        rng=random.Random(args.seed * 100000 + step),
+    )
+    samples, recs = [], []
+    for (q, o, text, ids, fin, sc, adv, eps, spans, deltas), offs in zip(batch_items, batch_offs):
+        if args.condition == "penalize_bad_nomarker":
+            apply_spans = [(e.start + body_start_offset(e.text), e.end) for e in eps]
+        else:
+            apply_spans = spans
+        tadv = token_advantages(len(ids), char_spans(text, ids), adv, apply_spans, offs)
+        samples.append((list(o.prompt_token_ids), ids, tadv))
+        recs.append({"qid": q["qid"], "text": text, "answer": sc["answer"], "correct": sc["correct"],
+                     "format_ok": sc["format_ok"], "finish": fin,
+                     "reward": sc["reward"], "adv": adv, "n_tokens": len(ids),
+                     "episodes": [{"start": e.start, "end": e.end, "apply_start": as_,
+                                   "marker": e.marker, "delta": d, "offset": f}
+                                  for e, (as_, _), d, f in zip(eps, apply_spans, deltas, offs)]})
     t_score = time.time() - t0 - t_gen
 
     # ---- one on-policy policy-gradient step (token-mean over the whole batch) ----

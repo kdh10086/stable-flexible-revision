@@ -27,7 +27,14 @@ ap.add_argument("--k", type=int, default=8)
 ap.add_argument("--max_tokens", type=int, default=1024)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--gpu_mem", type=float, default=0.45)
+ap.add_argument("--exclude", nargs="*", default=[], help="prior E2 jsonl files whose (qid, rollout, text) to exclude")
 args = ap.parse_args()
+
+excluded = set()
+for ef in args.exclude:
+    for l in open(ef):
+        r = json.loads(l)
+        excluded.add((r["qid"], r["rollout"], r["text"]))
 
 R = {q["qid"]: q for q in load(args.rollouts)}
 cands = {"good": [], "bad": []}
@@ -36,6 +43,8 @@ for f in args.labeled:
         q = json.loads(l)
         for ri, r in enumerate(q["rollouts"]):
             for e in r["episodes"]:
+                if (q["qid"], ri, e["text"]) in excluded:
+                    continue
                 cands["good" if e["delta"] > args.tau else "bad"].append((q["qid"], ri, e))
 rng = random.Random(args.seed)
 sel = []
