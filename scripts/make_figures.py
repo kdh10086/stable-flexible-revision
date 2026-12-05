@@ -93,18 +93,18 @@ def make_fig1(results_dir: Path, runs_dir: Path, fig_dir: Path):
 
 
 def make_fig2(results_dir: Path, fig_dir: Path):
-    # Pure out-of-sample 598 episodes (zero overlap with tuning set)
-    e2_path = results_dir / "e2_oos598_summary.json"
+    # Fully out-of-sample fresh 300 episodes (seed=101; zero overlap with formula OR tau selection)
+    e2_path = results_dir / "e2_fresh300_summary.json"
     if not e2_path.exists():
-        e2_path = results_dir / "e2_summary.json"
+        e2_path = results_dir / "e2_oos598_summary.json"
     e2 = json.loads(e2_path.read_text())
-    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.9))
+    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.95))
 
-    # Panel A: mc_delta by category (pure OOS)
+    # Panel A: mc_delta by category (fully OOS fresh 300)
     ax = axes[0]
     cats = [
         ("Good\n(Δ>0.25)", e2["good"]["mc_delta"], "#2e8b57"),
-        ("Idle\n(|Δ|≤0.25)", e2["idle"]["mc_delta"], "#9aa0a6"),
+        ("Idle*\n(|Δ|≤0.25)", e2["idle"]["mc_delta"], "#9aa0a6"),
         ("Harmful\n(Δ<-0.25)", e2["harmful"]["mc_delta"], "#d64545"),
         ("All Bad\n(Δ≤0.25)", e2["bad"]["mc_delta"], "#a61c1c"),
     ]
@@ -115,20 +115,20 @@ def make_fig2(results_dir: Path, fig_dir: Path):
     ax.axhline(0, color="#333", lw=0.9)
     ax.bar(xs, means, yerr=[lo, hi], capsize=4, color=[c[2] for c in cats], width=0.56, alpha=0.88)
     for x, m, (_, d, _) in zip(xs, means, cats):
-        offset = 0.28 if m >= 0 else -0.32
+        offset = 0.30 if m >= 0 else -0.35
         va = "bottom" if m >= 0 else "top"
         ax.text(x, m + (hi[x] if m >= 0 else -lo[x]) + offset, f"{m:+.2f}%p\n(n={d['n_ep']})",
                 ha="center", va=va, fontsize=8.4)
     ax.set_xticks(xs); ax.set_xticklabels([c[0] for c in cats])
-    ax.set_ylim(-4.8, 5.5)
+    ax.set_ylim(-4.6, 7.6)
     ax.set_ylabel("Continuation acc change: after − before (%p)")
     diff = e2["good_minus_bad_mc_delta"]
-    ax.set_title(f"A. Pure OOS E2 (good−bad={diff['diff']*100:+.2f}%p, p={diff['p_le_0']:.2f})")
-    ax.text(0.98, 0.95, "80.1% of episodes have Δacc = 0", transform=ax.transAxes,
-            ha="right", va="top", fontsize=8.3, color="#444",
+    ax.set_title(f"A. Fresh OOS E2 (good−bad={diff['diff']*100:+.2f}%p, p={diff['p_le_0']:.2f})")
+    ax.text(0.98, 0.95, "78.7% of episodes have Δacc = 0\n(*unadjusted across 5 subgroups)", transform=ax.transAxes,
+            ha="right", va="top", fontsize=7.9, color="#444",
             bbox=dict(boxstyle="round,pad=0.25", fc="#f7f7f7", ec="#ccc"))
 
-    # Panel B: Length change when keeping retraction (pure OOS)
+    # Panel B: Length change when keeping retraction (fresh OOS 300)
     ax = axes[1]
     lcats = [
         ("Good\n(Δ>0.25)", e2["good"]["len_delta"], "#2e8b57"),
@@ -144,9 +144,9 @@ def make_fig2(results_dir: Path, fig_dir: Path):
         y = m + hi_i + 1.2 if m >= 0 else m - lo_i - 1.5
         ax.text(x, y, f"{m:+.1f} tok", ha="center", va="bottom" if m >= 0 else "top", fontsize=9)
     ax.set_xticks(xs2); ax.set_xticklabels([c[0] for c in lcats])
-    ax.set_ylim(-10, 31)
+    ax.set_ylim(-12, 33)
     ax.set_ylabel("Total length change: keeping vs. removing (tokens)")
-    ax.set_title("B. Pure OOS Length Impact (n=598 × 8)")
+    ax.set_title("B. Fresh OOS Length Impact (n=300 × 8)")
 
     fig.tight_layout()
     fig.savefig(fig_dir / "fig2_e2_ablation.png", bbox_inches="tight")
@@ -393,7 +393,7 @@ def make_fig5(results_dir: Path, fig_dir: Path):
     ax.set_xlim(0.32, 2.15); ax.set_ylim(43.5, 58.5)
     ax.set_xlabel("Final 20-step mean KL from frozen base")
     ax.set_ylabel("Test accuracy (%)")
-    ax.set_title(f"C. KL Drift Explains Accuracy Drop (r = {r:.2f})")
+    ax.set_title(f"C. KL Drift Co-Occurs With Acc Drop (r = {r:.2f})")
 
     fig.tight_layout()
     fig.savefig(fig_dir / "fig5_e3_diagnostics.png", bbox_inches="tight")

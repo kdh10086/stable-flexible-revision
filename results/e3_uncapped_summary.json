@@ -1,0 +1,234 @@
+{
+ "runs": {
+  "base": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 9.20175,
+    "ci95": [
+     8.669224999999999,
+     9.737562500000001
+    ]
+   },
+   "capped_ep_mean": 6.24375,
+   "over12_frac": {
+    "mean": 0.247,
+    "ci95": [
+     0.22525,
+     0.26850625
+    ]
+   },
+   "uncapped_density_per_100tok": 1.7993412143829972,
+   "capped_density_per_100tok": 1.2209239228737836
+  },
+  "a_outcome": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 4.55675,
+    "ci95": [
+     4.329,
+     4.7880062500000005
+    ]
+   },
+   "capped_ep_mean": 4.2215,
+   "over12_frac": {
+    "mean": 0.06875,
+    "ci95": [
+     0.05725,
+     0.08025624999999997
+    ]
+   },
+   "uncapped_density_per_100tok": 1.1249776263570772,
+   "capped_density_per_100tok": 1.0422105776411699
+  },
+  "a_outcome_s1": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 4.72125,
+    "ci95": [
+     4.47825,
+     4.953775
+    ]
+   },
+   "capped_ep_mean": 4.3055,
+   "over12_frac": {
+    "mean": 0.07675,
+    "ci95": [
+     0.06525,
+     0.08825
+    ]
+   },
+   "uncapped_density_per_100tok": 1.1758347742004978,
+   "capped_density_per_100tok": 1.0722915796283279
+  },
+  "b_penalize_all": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 1.3365,
+    "ci95": [
+     1.26799375,
+     1.40300625
+    ]
+   },
+   "capped_ep_mean": 1.3365,
+   "over12_frac": {
+    "mean": 0.0,
+    "ci95": [
+     0.0,
+     0.0
+    ]
+   },
+   "uncapped_density_per_100tok": 0.3875041860020093,
+   "capped_density_per_100tok": 0.3875041860020093
+  },
+  "c_penalize_bad": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 2.66325,
+    "ci95": [
+     2.5569937499999997,
+     2.76975625
+    ]
+   },
+   "capped_ep_mean": 2.65375,
+   "over12_frac": {
+    "mean": 0.00475,
+    "ci95": [
+     0.0025,
+     0.00725
+    ]
+   },
+   "uncapped_density_per_100tok": 0.7794397077448636,
+   "capped_density_per_100tok": 0.7766593915058412
+  },
+  "c_random": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 2.17325,
+    "ci95": [
+     2.0802437499999997,
+     2.26326875
+    ]
+   },
+   "capped_ep_mean": 2.16875,
+   "over12_frac": {
+    "mean": 0.00225,
+    "ci95": [
+     0.00075,
+     0.00425
+    ]
+   },
+   "uncapped_density_per_100tok": 0.6837796425121685,
+   "capped_density_per_100tok": 0.682363786816181
+  },
+  "c_nomarker": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 10.478,
+    "ci95": [
+     10.091906250000001,
+     10.8492625
+    ]
+   },
+   "capped_ep_mean": 8.00425,
+   "over12_frac": {
+    "mean": 0.3365,
+    "ci95": [
+     0.31424375,
+     0.35675
+    ]
+   },
+   "uncapped_density_per_100tok": 2.198353228241223,
+   "capped_density_per_100tok": 1.679344228588453
+  },
+  "d_cpmi_offset": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 4.63075,
+    "ci95": [
+     4.4304875,
+     4.82653125
+    ]
+   },
+   "capped_ep_mean": 4.48675,
+   "over12_frac": {
+    "mean": 0.04525,
+    "ci95": [
+     0.037,
+     0.05375
+    ]
+   },
+   "uncapped_density_per_100tok": 1.1807339508022208,
+   "capped_density_per_100tok": 1.1440172874290049
+  },
+  "d_cpmi_offset_s1": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 4.33375,
+    "ci95": [
+     4.13619375,
+     4.5285
+    ]
+   },
+   "capped_ep_mean": 4.163,
+   "over12_frac": {
+    "mean": 0.0455,
+    "ci95": [
+     0.03725,
+     0.05425
+    ]
+   },
+   "uncapped_density_per_100tok": 1.0592579511562012,
+   "capped_density_per_100tok": 1.017523126775487
+  },
+  "d_shuffle": {
+   "n_questions": 1000,
+   "uncapped_ep": {
+    "mean": 4.25975,
+    "ci95": [
+     4.05671875,
+     4.45626875
+    ]
+   },
+   "capped_ep_mean": 4.03225,
+   "over12_frac": {
+    "mean": 0.05,
+    "ci95": [
+     0.04125,
+     0.05925
+    ]
+   },
+   "uncapped_density_per_100tok": 1.0805699706947953,
+   "capped_density_per_100tok": 1.0228600890507866
+  }
+ },
+ "c_vs_crandom_rollout_penalty_rate": {
+  "c_penalize_bad": {
+   "correct_rollout_pen_rate": 0.5604,
+   "correct_rollout_counts": [
+    11905,
+    21243
+   ],
+   "wrong_rollout_pen_rate": 0.6561,
+   "wrong_rollout_counts": [
+    30297,
+    46177
+   ]
+  },
+  "c_random": {
+   "correct_rollout_pen_rate": 0.6201,
+   "correct_rollout_counts": [
+    12914,
+    20825
+   ],
+   "wrong_rollout_pen_rate": 0.6329,
+   "wrong_rollout_counts": [
+    28698,
+    45346
+   ]
+  }
+ },
+ "correlations_9_rl_runs": {
+  "pearson_offset_s1_60_vs_acc": 0.5676,
+  "pearson_last20_kl_vs_acc": -0.9427
+ }
+}

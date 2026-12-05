@@ -89,7 +89,7 @@ All examples below are verbatim outputs from `Qwen3-4B` (E1), `6Anirudh/triviaQA
 
 ## 6. Diagnostic Control `C-nomarker`: Marker Inflation & Prose Degradation
 
-When opening marker chains (`"Wait, no, "`, `"Wait, maybe "`, `"Let me think again."`) are exempted from the `-0.35` penalty while body tokens are penalized (`C-nomarker`), test accuracy falls to `45.00%` (`KL = 1.99`) and retractions double to `8.00`/rollout with degraded prose:
+When opening marker chains (`"Wait, no, "`, `"Wait, maybe "`, `"Let me think again."`) are exempted from the `-0.35` penalty while body tokens are penalized (`C-nomarker`), the run collapsed on its single seed: test accuracy fell to `45.00%` (`KL = 1.99`, format OK `83.4%`), and uncapped retractions rose to `10.48`/rollout (`2.20`/100 tok; capped `8.00`):
 
 ### Verbatim `C-nomarker` test trace (Paddington Bear, `gold: Browns`, incorrect)
 ```text
@@ -98,4 +98,4 @@ Okay, so the question is asking which family Paddington Bear lives with. Let me 
 
 Wait, no, actually. Let me try again. Buffer, standing up, when Paddington is brought t...
 ```
-- **Observation:** Exempting markers did not allow the model to separate good from bad retractions (`Good share = 40.0%`); instead it emitted unpenalized marker chains even more often while heavy negative offsets on reasoning body tokens corrupted coherence.
+- **Observation:** Because marker-only sentences were completely exempted from penalty, the policy could emit unpenalized marker chains repeatedly while body-token penalties degraded coherence (`Good share = 40.0%`). Consequently, this collapsed run does not cleanly adjudicate the surface-marker spillover hypothesis on its own.
