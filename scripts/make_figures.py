@@ -19,138 +19,256 @@ plt.rcParams.update({
 })
 
 
+# ---------------------------------------------------------------------------
+# Figures 1-2: redesigned for README readability (large type at ~880 px width,
+# one meaning per color, no dashed rules, direct labels, hairline grid).
+# Colors: diverging blue (good) <-> red (harmful) with neutral gray (idle),
+# validated with the dataviz palette checker (CVD dE 23.1, normal dE 34.2).
+# ---------------------------------------------------------------------------
+from matplotlib.offsetbox import AnnotationBbox, DrawingArea, HPacker, TextArea, VPacker
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import FuncFormatter
+
+INK, INK2 = "#191919", "#666666"
+GRID, AXIS = "#e7e7e7", "#c2c2c2"
+GOOD, HARM, IDLE = "#257de0", "#ec4647", "#9c9c9c"
+NEUTRAL = "#666666"
+STYLE = {
+    "font.family": "DejaVu Sans",
+    "font.size": 13,
+    "axes.titlesize": 15,
+    "axes.titleweight": "bold",
+    "axes.titlelocation": "left",
+    "axes.titlecolor": INK,
+    "axes.labelsize": 13,
+    "axes.labelcolor": INK2,
+    "axes.edgecolor": AXIS,
+    "axes.linewidth": 1.0,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "xtick.labelsize": 12.5,
+    "ytick.labelsize": 12.5,
+    "xtick.color": INK2,
+    "ytick.color": INK2,
+    "xtick.major.size": 0,
+    "ytick.major.size": 0,
+    "xtick.major.pad": 7,
+    "ytick.major.pad": 7,
+    "grid.color": GRID,
+    "grid.linewidth": 1.0,
+    "legend.frameon": False,
+    "legend.fontsize": 12,
+    "text.color": INK,
+    "figure.dpi": 100,
+    "savefig.dpi": 200,
+}
+
+
+def _m(s: str) -> str:
+    """Typographic minus for text labels."""
+    return s.replace("-", "−")
+
+
+def _title(ax, title, subtitle=None):
+    ax.set_title(title, pad=(32 if subtitle else 12))
+    if subtitle:
+        ax.text(0, 1.03, subtitle, transform=ax.transAxes, ha="left", va="bottom",
+                fontsize=12, color=INK2)
+
+
+def _swatch_label(ax, xy, color, head, body, xybox=None, align=(0, 0.5)):
+    """Direct label = colored swatch + ink text (text never wears the series color)."""
+    da = DrawingArea(13, 13, 0, 0)
+    da.add_artist(Rectangle((0, 0), 13, 13, fc=color, ec="none"))
+    texts = VPacker(children=[TextArea(head, textprops=dict(fontsize=13, fontweight="bold", color=INK)),
+                              TextArea(body, textprops=dict(fontsize=12, color=INK2))],
+                    align="left", pad=0, sep=3)
+    box = HPacker(children=[da, texts], align="top", pad=0, sep=7)
+    ab = AnnotationBbox(box, xy, xybox=xybox or xy, xycoords="data", boxcoords="data",
+                        frameon=False, box_alignment=align,
+                        arrowprops=(dict(arrowstyle="-", color=INK2, lw=1.0, shrinkA=4, shrinkB=3)
+                                    if xybox else None))
+    ax.add_artist(ab)
+
+
 def make_fig1(results_dir: Path, runs_dir: Path, fig_dir: Path):
     e1 = json.loads((results_dir / "e1_summary.json").read_text())
-    j_static = json.loads((results_dir / "e1_static_cpmi_judge_summary.json").read_text())
-    j_ec = json.loads((results_dir / "e1_judge_tau1_summary.json").read_text())
-
+    judges = [  # (summary file, legend label, color, marker, emphasize)
+        ("e1_judge_tau1_summary.json", "Δ, τ = 1.0", INK, "o", True),
+        ("e1_judge_summary.json", "Δ, τ = 0.25 (training)", NEUTRAL, "s", False),
+        ("e1_static_cpmi_judge_summary.json", "Static CPMI", IDLE, "^", False),
+    ]
     deltas = []
     for p in sorted((runs_dir / "e1").glob("ec_labeled_shard*.jsonl")):
         for l in open(p):
-            q = json.loads(l)
-            for r in q["rollouts"]:
-                for e in r["episodes"]:
-                    deltas.append(e["delta"])
-    deltas = np.clip(np.asarray(deltas, float), -10, 10)
+            for r in json.loads(l)["rollouts"]:
+                deltas.extend(e["delta"] for e in r["episodes"])
+    deltas = np.asarray(deltas, float)
+    kc = e1["kind_counts"]
+    total = sum(kc.values())
+    lim = 6.0
+    outside = float(np.mean(np.abs(deltas) > lim)) * 100
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.8, 3.85))
+    with plt.rc_context(STYLE):
+        fig = plt.figure(figsize=(11, 9.6), layout="constrained")
+        gs = fig.add_gridspec(2, 2, height_ratios=[1, 1.12])
+        axA = fig.add_subplot(gs[0, :])
+        axB = fig.add_subplot(gs[1, 0])
+        axC = fig.add_subplot(gs[1, 1])
 
-    # Panel A: Distribution of Gold Log-Odds Shift delta
-    ax = axes[0]
-    bins = np.linspace(-8, 8, 65)
-    ax.hist(deltas[deltas < -0.25], bins=bins, color="#d64545", alpha=0.82,
-            label=f"Harmful (Δ<-0.25, {e1['kind_counts']['harmful']:,})")
-    ax.hist(deltas[np.abs(deltas) <= 0.25], bins=bins, color="#9aa0a6", alpha=0.85,
-            label=f"Idle (|Δ|≤0.25, {e1['kind_counts']['idle']:,})")
-    ax.hist(deltas[deltas > 0.25], bins=bins, color="#2e8b57", alpha=0.82,
-            label=f"Good (Δ>0.25, {e1['kind_counts']['good']:,})")
-    ax.axvline(0.25, color="#222", ls="--", lw=1.0)
-    ax.axvline(-0.25, color="#222", ls="--", lw=1.0)
-    ax.set_xlabel("Gold log-odds shift Δ (exact-complement CPMI)")
-    ax.set_ylabel("Retraction episodes")
-    ax.set_title("A. E1 Distribution (51,608 capped episodes)")
-    ax.legend(fontsize=7.6, frameon=False, loc="upper left")
+        # A. Distribution of the gold log-odds shift, split at tau = 0.25
+        shown = deltas[np.abs(deltas) <= lim]
+        bins = np.arange(-lim, lim + 1e-9, 0.25)
+        for mask, col in ((shown < -0.25, HARM), (np.abs(shown) <= 0.25, IDLE), (shown > 0.25, GOOD)):
+            axA.hist(shown[mask], bins=bins, color=col, edgecolor="white", linewidth=0.9, zorder=2)
+        axA.set_xlim(-lim, lim)
+        axA.set_ylim(0, 6900)
+        axA.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v):,}"))
+        axA.yaxis.grid(True)
+        axA.set_axisbelow(True)
+        axA.spines["left"].set_visible(False)
+        axA.set_xlabel("Gold log-odds shift Δ across the episode")
+        axA.set_ylabel("Episodes")
+        _swatch_label(axA, (-5.85, 3300), HARM, "Harmful  (Δ < −0.25)",
+                      f"{kc['harmful']:,} episodes · {kc['harmful'] / total:.1%}")
+        _swatch_label(axA, (5.85, 3300), GOOD, "Good  (Δ > 0.25)",
+                      f"{kc['good']:,} episodes · {kc['good'] / total:.1%}", align=(1, 0.5))
+        _swatch_label(axA, (0.12, 5950), IDLE, "Idle  (|Δ| ≤ 0.25)",
+                      f"{kc['idle']:,} episodes · {kc['idle'] / total:.1%}", xybox=(1.25, 6000))
+        _title(axA, f"A  How E1 retraction episodes score ({total:,} episodes)",
+               f"Scored by frozen Qwen3-4B; τ = 0.25.  Axis cut at ±6 ({outside:.1f}% of episodes lie outside).")
 
-    # Panel B: Descriptive accuracy by bad retraction count
-    ax = axes[1]
-    ks = ["0", "1", "2", "3"]
-    labels = ["0", "1", "2", "3+"]
-    accs = [e1["acc_by_bad_count"][k]["acc"] * 100 for k in ks]
-    ns = [e1["acc_by_bad_count"][k]["n"] for k in ks]
-    colors = ["#2e8b57", "#6aa84f", "#e69138", "#d64545"]
-    bars = ax.bar(labels, accs, color=colors, width=0.58)
-    for b, a, n in zip(bars, accs, ns):
-        ax.text(b.get_x() + b.get_width() / 2, a + 1.8, f"{a:.1f}%\n(n={n})", ha="center", va="bottom", fontsize=8.4)
-    ax.set_ylim(0, 110)
-    ax.set_xlabel("Bad retractions per rollout (Δ ≤ 0.25)")
-    ax.set_ylabel("Rollout accuracy (%)")
-    ax.set_title("B. Descriptive: Accuracy vs. Bad Count (n=8,000)")
+        # B. Accuracy by bad-retraction count (descriptive only)
+        ks, names = ["0", "1", "2", "3"], ["0", "1", "2", "3+"]
+        accs = [e1["acc_by_bad_count"][k]["acc"] * 100 for k in ks]
+        ns = [e1["acc_by_bad_count"][k]["n"] for k in ks]
+        x = np.arange(len(ks))
+        axB.bar(x, accs, width=0.32, color=NEUTRAL, zorder=2)
+        for xi, a in zip(x, accs):
+            axB.text(xi, a + 2.2, f"{a:.0f}%", ha="center", va="bottom", fontsize=13, color=INK)
+        axB.set_xticks(x, [f"{nm}\nn = {n:,}" for nm, n in zip(names, ns)])
+        axB.set_ylim(0, 108)
+        axB.set_yticks([0, 25, 50, 75, 100])
+        axB.yaxis.grid(True)
+        axB.set_axisbelow(True)
+        axB.spines["left"].set_visible(False)
+        axB.set_xlabel("Bad retractions in the rollout (Δ ≤ 0.25)")
+        axB.set_ylabel("Rollouts answered correctly (%)")
+        _title(axB, "B  Accuracy by bad-retraction count", "Descriptive only, not validation evidence")
 
-    # Panel C: Static CPMI vs Gold Log-Odds Shift (Gemma-4 blind judge)
-    ax = axes[2]
-    cats = ["Good", "Idle", "Harmful"]
-    x = np.arange(len(cats))
-    w = 0.34
-    s_good_rate = [j_static["by_cpmi_kind_judge_good_rate"][k.lower()] * 100 for k in cats]
-    ec_good_rate = [j_ec["by_cpmi_kind_judge_good_rate"][k.lower()] * 100 for k in cats]
-    ax.bar(x - w / 2, s_good_rate, width=w, color="#b8b8b8", edgecolor="#555",
-           label=f"Static CPMI (τ=0.05, bin {j_static['binary_agreement']*100:.0f}%)")
-    ax.bar(x + w / 2, ec_good_rate, width=w, color="#2b6cb0",
-           label=f"Gold log-odds (τ=1.0, bin {j_ec['binary_agreement']*100:.0f}%)")
-    for xi, v1, v2 in zip(x, s_good_rate, ec_good_rate):
-        ax.text(xi - w / 2, v1 + 1.5, f"{v1:.0f}%", ha="center", fontsize=8.5)
-        ax.text(xi + w / 2, v2 + 1.5, f"{v2:.0f}%", ha="center", fontsize=8.5, fontweight="bold")
-    ax.set_xticks(x); ax.set_xticklabels(cats)
-    ax.set_ylim(0, 78)
-    ax.set_xlabel("Scorer-assigned class")
-    ax.set_ylabel("Gemma-4 blind judge 'GOOD' rate (%)")
-    ax.set_title("C. Cross-Family Judge (n=100; G2 target 70%)")
-    ax.legend(fontsize=7.6, frameon=False, loc="upper right")
+        # C. Judge check: static CPMI inverts, gold log-odds shift does not
+        cats = ["good", "idle", "harmful"]
+        xc = np.arange(3)
+        for fname, label, col, mk, emph in reversed(judges):
+            j = json.loads((results_dir / fname).read_text())
+            ys = [j["by_cpmi_kind_judge_good_rate"][c] * 100 for c in cats]
+            axC.plot(xc, ys, color=col, lw=2.2, marker=mk, ms=10, mec="white", mew=2,
+                     label=f"{label} · {j['binary_agreement']:.0%} agree", zorder=3 if emph else 2)
+            if emph:
+                for xi, yv in zip(xc, ys):
+                    right = xi == len(xc) - 1
+                    axC.annotate(f"{yv:.0f}%", (xi, yv), xytext=((13, 0) if right else (0, 13)),
+                                 textcoords="offset points", ha=("left" if right else "center"),
+                                 va=("center" if right else "bottom"), fontsize=12.5, color=INK, fontweight="bold")
+        axC.set_xticks(xc, ["Good", "Idle", "Harmful"])
+        axC.set_xlim(-0.3, 2.3)
+        axC.set_ylim(0, 84)
+        axC.set_yticks([0, 20, 40, 60])
+        axC.yaxis.grid(True)
+        axC.set_axisbelow(True)
+        axC.spines["left"].set_visible(False)
+        axC.set_xlabel("Class assigned by the scorer")
+        axC.set_ylabel("Judged GOOD by Gemma-4 (%)")
+        h, l = axC.get_legend_handles_labels()
+        axC.legend(h[::-1], l[::-1], loc="upper right", fontsize=11.5, handlelength=1.8,
+                   borderaxespad=0.1, labelspacing=0.4, title="Scorer · binary agreement",
+                   title_fontproperties={"size": 11.5, "weight": "bold"}, alignment="left")
+        _title(axC, "C  Judge check: static CPMI inverts", "Blind judge, n = 100 per scorer; G2 target 70% not met")
 
-    fig.tight_layout()
-    fig.savefig(fig_dir / "fig1_e1_overview.png", bbox_inches="tight")
-    plt.close(fig)
+        fig.savefig(fig_dir / "fig1_e1_overview.png", bbox_inches="tight", pad_inches=0.2, facecolor="white")
+        plt.close(fig)
 
 
 def make_fig2(results_dir: Path, fig_dir: Path):
-    # Fully out-of-sample fresh 300 episodes (seed=101; zero overlap with formula OR tau selection)
-    e2_path = results_dir / "e2_fresh300_summary.json"
-    if not e2_path.exists():
-        e2_path = results_dir / "e2_oos598_summary.json"
-    e2 = json.loads(e2_path.read_text())
-    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.95))
-
-    # Panel A: mc_delta by category (fully OOS fresh 300)
-    ax = axes[0]
-    cats = [
-        ("Good\n(Δ>0.25)", e2["good"]["mc_delta"], "#2e8b57"),
-        ("Idle*\n(|Δ|≤0.25)", e2["idle"]["mc_delta"], "#9aa0a6"),
-        ("Harmful\n(Δ<-0.25)", e2["harmful"]["mc_delta"], "#d64545"),
-        ("All Bad\n(Δ≤0.25)", e2["bad"]["mc_delta"], "#a61c1c"),
+    # Primary E2 result: fully out-of-sample fresh 300 episodes (seed=101).
+    e2 = json.loads((results_dir / "e2_fresh300_summary.json").read_text())
+    unchanged = 236 / 300 * 100  # zero-change episodes in runs/e2/ec_ablation_fresh300_s101.jsonl (verified 236/300)
+    rows = [  # (name, condition, key, color)
+        ("Good", "Δ > 0.25", "good", GOOD),
+        ("Idle*", "|Δ| ≤ 0.25", "idle", IDLE),
+        ("Harmful", "Δ < −0.25", "harmful", HARM),
+        ("Bad (idle + harmful)", "Δ ≤ 0.25", "bad", NEUTRAL),
     ]
-    xs = np.arange(len(cats))
-    means = [c[1]["mean"] * 100 for c in cats]
-    lo = [(c[1]["mean"] - c[1]["ci95"][0]) * 100 for c in cats]
-    hi = [(c[1]["ci95"][1] - c[1]["mean"]) * 100 for c in cats]
-    ax.axhline(0, color="#333", lw=0.9)
-    ax.bar(xs, means, yerr=[lo, hi], capsize=4, color=[c[2] for c in cats], width=0.56, alpha=0.88)
-    for x, m, (_, d, _) in zip(xs, means, cats):
-        offset = 0.30 if m >= 0 else -0.35
-        va = "bottom" if m >= 0 else "top"
-        ax.text(x, m + (hi[x] if m >= 0 else -lo[x]) + offset, f"{m:+.2f}%p\n(n={d['n_ep']})",
-                ha="center", va=va, fontsize=8.4)
-    ax.set_xticks(xs); ax.set_xticklabels([c[0] for c in cats])
-    ax.set_ylim(-4.6, 7.6)
-    ax.set_ylabel("Continuation acc change: after − before (%p)")
-    diff = e2["good_minus_bad_mc_delta"]
-    ax.set_title(f"A. Fresh OOS E2 (good−bad={diff['diff']*100:+.2f}%p, p={diff['p_le_0']:.2f})")
-    ax.text(0.98, 0.95, "78.7% of episodes have Δacc = 0\n(*unadjusted across 5 subgroups)", transform=ax.transAxes,
-            ha="right", va="top", fontsize=7.9, color="#444",
-            bbox=dict(boxstyle="round,pad=0.25", fc="#f7f7f7", ec="#ccc"))
 
-    # Panel B: Length change when keeping retraction (fresh OOS 300)
-    ax = axes[1]
-    lcats = [
-        ("Good\n(Δ>0.25)", e2["good"]["len_delta"], "#2e8b57"),
-        ("All Bad\n(Δ≤0.25)", e2["bad"]["len_delta"], "#a61c1c"),
-    ]
-    xs2 = np.arange(len(lcats))
-    lmeans = [c[1]["mean"] for c in lcats]
-    llo = [c[1]["mean"] - c[1]["ci95"][0] for c in lcats]
-    lhi = [c[1]["ci95"][1] - c[1]["mean"] for c in lcats]
-    ax.axhline(0, color="#333", lw=0.9)
-    ax.bar(xs2, lmeans, yerr=[llo, lhi], capsize=4, color=[c[2] for c in lcats], width=0.45, alpha=0.88)
-    for x, m, lo_i, hi_i in zip(xs2, lmeans, llo, lhi):
-        y = m + hi_i + 1.2 if m >= 0 else m - lo_i - 1.5
-        ax.text(x, y, f"{m:+.1f} tok", ha="center", va="bottom" if m >= 0 else "top", fontsize=9)
-    ax.set_xticks(xs2); ax.set_xticklabels([c[0] for c in lcats])
-    ax.set_ylim(-12, 33)
-    ax.set_ylabel("Total length change: keeping vs. removing (tokens)")
-    ax.set_title("B. Fresh OOS Length Impact (n=300 × 8)")
+    def ci_row(ax, y, mean, lo, hi, col, marker="o"):
+        ax.plot([lo, hi], [y, y], color=col, lw=2.4, solid_capstyle="round", zorder=2)
+        ax.plot(mean, y, marker, ms=11, color=col, mec="white", mew=2, zorder=3)
 
-    fig.tight_layout()
-    fig.savefig(fig_dir / "fig2_e2_ablation.png", bbox_inches="tight")
-    plt.close(fig)
+    with plt.rc_context(STYLE):
+        fig = plt.figure(figsize=(11, 6.0), layout="constrained")
+        fig.get_layout_engine().set(wspace=0.07)
+        gs = fig.add_gridspec(1, 2, width_ratios=[1.6, 1])
+        axA = fig.add_subplot(gs[0, 0])
+        axB = fig.add_subplot(gs[0, 1])
+
+        # A. Accuracy change when the episode is kept (after - before), with 95% CI
+        ys = [5, 4, 3, 2]
+        labels = []
+        for y, (nm, cond, key, col) in zip(ys, rows):
+            d = e2[key]["mc_delta"]
+            ci_row(axA, y, d["mean"] * 100, d["ci95"][0] * 100, d["ci95"][1] * 100, col)
+            labels.append(f"{nm}\n{cond} · n = {d['n_ep']}")
+        c = e2["good_minus_bad_mc_delta"]
+        cy = 0.7
+        ci_row(axA, cy, c["diff"] * 100, c["ci95"][0] * 100, c["ci95"][1] * 100, INK, marker="D")
+        dtxt = "0.00" if abs(c["diff"]) < 5e-5 else f"{c['diff'] * 100:+.2f}"
+        axA.annotate(_m(f"{dtxt}%p  [{c['ci95'][0] * 100:+.2f}, {c['ci95'][1] * 100:+.2f}]   p = {c['p_le_0']:.2f}"),
+                     (c["ci95"][0] * 100, cy), xytext=(0, 14), textcoords="offset points",
+                     ha="left", va="bottom", fontsize=12.5, color=INK, fontweight="bold")
+        labels.append("Good − Bad\ncontrast · n = 300")
+        axA.axhline(1.45, color=GRID, lw=1.0)
+        axA.axvline(0, color=AXIS, lw=1.2, zorder=1)
+        axA.set_yticks(ys + [cy], labels)
+        axA.get_yticklabels()[-1].set_fontweight("bold")
+        axA.get_yticklabels()[-1].set_color(INK)
+        axA.set_ylim(0.15, 5.6)
+        axA.set_xlim(-4, 6.5)
+        axA.set_xticks([-4, -2, 0, 2, 4, 6])
+        axA.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _m(f"{v:+.0f}") if v else "0"))
+        axA.xaxis.grid(True)
+        axA.set_axisbelow(True)
+        axA.spines["left"].set_visible(False)
+        axA.set_xlabel("Accuracy change when the episode is kept (%p)")
+        _title(axA, "A  Continuation accuracy", f"{unchanged:.1f}% of episodes show no change at all")
+
+        # B. Total trace-length change when the episode is kept
+        lrows = [("Good", "good", GOOD), ("Bad", "bad", NEUTRAL)]
+        lys = [5, 2]
+        for y, (nm, key, col) in zip(lys, lrows):
+            d = e2[key]["len_delta"]
+            ci_row(axB, y, d["mean"], d["ci95"][0], d["ci95"][1], col)
+            axB.annotate(_m(f"{d['mean']:+.1f}"), (d["mean"], y), xytext=(0, 13), textcoords="offset points",
+                         ha="center", va="bottom", fontsize=12.5, color=INK)
+        axB.axvline(0, color=AXIS, lw=1.2, zorder=1)
+        axB.set_yticks(lys, ["", ""])  # rows align with panel A's Good / Bad labels
+        axB.set_ylim(0.15, 5.6)
+        axB.axhline(1.45, color=GRID, lw=1.0)
+        axB.set_xlim(-10, 30)
+        axB.set_xticks([-10, 0, 10, 20, 30])
+        axB.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _m(f"{v:+.0f}") if v else "0"))
+        axB.xaxis.grid(True)
+        axB.set_axisbelow(True)
+        axB.spines["left"].set_visible(False)
+        axB.set_xlabel("Trace length change when kept (tokens)")
+        _title(axB, "B  Trace length (same rows)", "Both intervals include 0")
+
+        fig.suptitle("E2 · Fresh out-of-sample test: 300 episodes × 8 continuations, τ = 0.25",
+                     x=0.0, ha="left", fontsize=15.5, fontweight="bold", color=INK)
+        fig.text(0.0, -0.02, "Dots: mean; lines: 95% question-cluster bootstrap CI.  "
+                 "*Idle is one of five unadjusted tests in panel A; its positive shift may be chance.",
+                 ha="left", va="top", fontsize=12, color=INK2)
+        fig.savefig(fig_dir / "fig2_e2_ablation.png", bbox_inches="tight", pad_inches=0.2, facecolor="white")
+        plt.close(fig)
 
 
 def make_fig3(results_dir: Path, fig_dir: Path):
@@ -406,12 +524,14 @@ if __name__ == "__main__":
     ap.add_argument("--runs", default="runs")
     ap.add_argument("--fig_dir", default="results/figures")
     ap.add_argument("--tau", type=float, default=0.25)
+    ap.add_argument("--figs", default="1,2,3,4,5", help="comma-separated figure numbers to regenerate")
     args = ap.parse_args()
     rdir, runs_dir, fdir = Path(args.results), Path(args.runs), Path(args.fig_dir)
     fdir.mkdir(parents=True, exist_ok=True)
-    make_fig1(rdir, runs_dir, fdir)
-    make_fig2(rdir, fdir)
-    make_fig3(rdir, fdir)
-    make_fig4(rdir, runs_dir, fdir, tau=args.tau)
-    make_fig5(rdir, fdir)
-    print("generated 5 figures in", fdir)
+    want = {int(s) for s in args.figs.split(",") if s.strip()}
+    makers = {1: lambda: make_fig1(rdir, runs_dir, fdir), 2: lambda: make_fig2(rdir, fdir),
+              3: lambda: make_fig3(rdir, fdir), 4: lambda: make_fig4(rdir, runs_dir, fdir, tau=args.tau),
+              5: lambda: make_fig5(rdir, fdir)}
+    for k in sorted(want):
+        makers[k]()
+    print("generated figures", sorted(want), "in", fdir)
