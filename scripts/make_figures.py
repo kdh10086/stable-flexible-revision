@@ -1,5 +1,7 @@
-"""Generate clean publication-style figures for E1, E2 (pure OOS), E1b (with uncapped density),
-E3 primary conditions (A-D), and E3 diagnostic controls (C-random, D-shuffle, C-nomarker, 2-seed)."""
+"""Generate the five README figures: E1 overview, E2 fresh out-of-sample test, E1b Cornell
+checkpoints (uncapped density), E3 primary conditions (A-D), and E3 diagnostics (matched controls, 2 seeds).
+All figures share one style (STYLE) and color semantics: blue good / red harmful / gray idle for
+retraction classes; ink A / orange B / aqua C / violet D for RL conditions."""
 import argparse
 import json
 from pathlib import Path
@@ -67,6 +69,12 @@ STYLE = {
 def _m(s: str) -> str:
     """Typographic minus for text labels."""
     return s.replace("-", "−")
+
+
+def _r1(v: float) -> str:
+    """One-decimal half-up rounding (matches README tables; avoids 56.55 -> '56.5' float artefacts)."""
+    from decimal import Decimal, ROUND_HALF_UP
+    return str(Decimal(repr(round(v, 9))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
 def _title(ax, title, subtitle=None):
@@ -271,71 +279,85 @@ def make_fig2(results_dir: Path, fig_dir: Path):
         plt.close(fig)
 
 
+ORANGE, AQUA, VIOLET = "#f47230", "#00b894", "#6a4ce2"  # condition hues B / C / D (validated all-pairs)
+
+
+def _ci_row(ax, y, mean, lo, hi, col, marker="o", hollow=False, ms=11):
+    ax.plot([lo, hi], [y, y], color=col, lw=2.4, solid_capstyle="round", zorder=2)
+    if hollow:
+        ax.plot(mean, y, marker, ms=ms - 1, mfc="white", mec=col, mew=2.4, zorder=3)
+    else:
+        ax.plot(mean, y, marker, ms=ms, color=col, mec="white", mew=2, zorder=3)
+
+
+def _clean(ax, grid_axis="y"):
+    getattr(ax, f"{grid_axis}axis").grid(True)
+    ax.set_axisbelow(True)
+    ax.spines["left"].set_visible(False)
+
+
 def make_fig3(results_dir: Path, fig_dir: Path):
-    e1b = json.loads((results_dir / "e1b_summary.json").read_text())
-    e1b_u = json.loads((results_dir / "e1b_uncapped_summary.json").read_text())
-    steps = [0, 212, 424]
+    e1b = json.loads((results_dir / "e1b_summary.json").read_text())["runs"]
+    unc = json.loads((results_dir / "e1b_uncapped_summary.json").read_text())["runs"]
     keys = ["base", "step212", "step424"]
-    runs = [e1b["runs"][k] for k in keys]
-    uruns = [e1b_u["runs"][k] for k in keys]
+    xs = np.arange(3)
+    xl = ["0 (base)", "212", "424"]
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.5, 3.8))
+    def frame(ax, ylabel, ylim, yticks):
+        ax.set_xticks(xs, xl)
+        ax.set_xlim(-0.3, 2.45)
+        ax.set_ylim(*ylim)
+        ax.set_yticks(yticks)
+        _clean(ax)
+        ax.set_xlabel("Cornell GRPO step")
+        ax.set_ylabel(ylabel)
 
-    # Panel A: Accuracy & Format OK
-    ax = axes[0]
-    acc = [r["acc"]["mean"] * 100 for r in runs]
-    acc_err = [[(r["acc"]["mean"] - r["acc"]["ci95"][0]) * 100 for r in runs],
-               [(r["acc"]["ci95"][1] - r["acc"]["mean"]) * 100 for r in runs]]
-    fmt = [r["format_ok"]["mean"] * 100 for r in runs]
-    ax.errorbar(steps, acc, yerr=acc_err, marker="o", lw=2, capsize=4, color="#2b6cb0", label="Test Accuracy (%)")
-    ax.plot(steps, fmt, marker="s", lw=1.8, ls="--", color="#2e8b57", label="Format OK (%)")
-    for s, a, hi in zip(steps, acc, acc_err[1]):
-        ax.annotate(f"{a:.1f}%", (s, a + hi), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8.5)
-    ax.set_xticks(steps); ax.set_ylim(45, 108)
-    ax.set_xlabel("Cornell GRPO step")
-    ax.set_ylabel("Rate (%)")
-    ax.set_title("A. Accuracy Plateaus After Step 212")
-    ax.legend(fontsize=8.3, frameon=False, loc="lower right")
+    def series(ax, vals, fmt, lo=None, hi=None, where=("above", "above", "above")):
+        if lo is not None:
+            for x, l, h in zip(xs, lo, hi):
+                ax.plot([x, x], [l, h], color=INK, lw=2.4, alpha=0.3, solid_capstyle="round", zorder=1)
+        ax.plot(xs, vals, color=INK, lw=2.2, marker="o", ms=11, mec="white", mew=2, zorder=3)
+        for i, (x, v) in enumerate(zip(xs, vals)):
+            anchor = hi[i] if (lo is not None and where[i] == "above") else v
+            up = where[i] == "above"
+            ax.annotate(fmt(v), (x, anchor), xytext=(0, 12 if up else -14), textcoords="offset points",
+                        ha="center", va="bottom" if up else "top", fontsize=12.5, color=INK)
 
-    # Panel B: Good / Bad / Harmful per rollout (first-12 capped)
-    ax = axes[1]
-    good = [r["good_per_rollout"]["mean"] for r in runs]
-    bad = [r["bad_per_rollout"]["mean"] for r in runs]
-    harm = [r["harmful_per_rollout"]["mean"] for r in runs]
-    bad_err = [[r["bad_per_rollout"]["mean"] - r["bad_per_rollout"]["ci95"][0] for r in runs],
-               [r["bad_per_rollout"]["ci95"][1] - r["bad_per_rollout"]["mean"] for r in runs]]
-    ax.errorbar(steps, bad, yerr=bad_err, marker="o", lw=2.2, capsize=4, color="#d64545", label="Bad (Δ≤0.25, cap 12)")
-    ax.plot(steps, harm, marker="^", lw=1.8, ls=":", color="#8b0000", label="Harmful (Δ<-0.25)")
-    ax.plot(steps, good, marker="s", lw=2.0, color="#2e8b57", label="Good (Δ>0.25, cap 12)")
-    for s, b, hi in zip(steps, bad, bad_err[1]):
-        ax.annotate(f"{b:.2f}", (s, b + hi), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8.5, color="#b02020")
-    ax.set_xticks(steps); ax.set_ylim(1.5, 6.4)
-    ax.set_xlabel("Cornell GRPO step")
-    ax.set_ylabel("First-12 capped episodes / rollout")
-    ax.set_title("B. Capped Good/Bad Breakdown (First 12)")
-    ax.legend(fontsize=7.8, frameon=False, loc="upper left")
+    with plt.rc_context(STYLE):
+        fig = plt.figure(figsize=(11, 9.0), layout="constrained")
+        gs = fig.add_gridspec(2, 2)
+        axA, axB = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+        axC, axD = fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])
 
-    # Panel C: Length drops while UNCAPPED retraction density doubles (1.86 -> 1.55 -> 3.65)
-    ax = axes[2]
-    toks = [r["mean_tokens"]["mean"] for r in runs]
-    dens_u = [u["uncapped_density_per_100tok"] for u in uruns]
-    ax2 = ax.twinx()
-    ax2.spines["top"].set_visible(False)
-    l1 = ax.plot(steps, toks, marker="o", lw=2, color="#4a5568", label="Mean length (tokens)")
-    l2 = ax2.plot(steps, dens_u, marker="D", lw=2.2, color="#c53030", label="Uncapped retractions / 100 tok")
-    for s, d in zip(steps, dens_u):
-        ax2.annotate(f"{d:.2f}", (s, d), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8.5, color="#c53030")
-    ax.set_xticks(steps); ax.set_ylim(240, 580); ax2.set_ylim(1.0, 4.35)
-    ax.set_xlabel("Cornell GRPO step")
-    ax.set_ylabel("Mean response length (tokens)", color="#4a5568")
-    ax2.set_ylabel("Uncapped retractions / 100 tokens", color="#c53030")
-    ax.set_title("C. Uncapped Density: 1.86 → 1.55 → 3.65 (~2.0×)")
-    lines = l1 + l2
-    ax.legend(lines, [l.get_label() for l in lines], fontsize=7.8, frameon=False, loc="lower left")
+        acc = [e1b[k]["acc"]["mean"] * 100 for k in keys]
+        series(axA, acc, lambda v: f"{_r1(v)}%",
+               [e1b[k]["acc"]["ci95"][0] * 100 for k in keys], [e1b[k]["acc"]["ci95"][1] * 100 for k in keys])
+        frame(axA, "Test accuracy (%)", (45, 66), [45, 50, 55, 60, 65])
+        _title(axA, "A  Test accuracy", "Plateaus after step 212 (light bars: 95% CI)")
 
-    fig.tight_layout()
-    fig.savefig(fig_dir / "fig3_e1b_cornell.png", bbox_inches="tight")
-    plt.close(fig)
+        series(axB, [e1b[k]["mean_tokens"]["mean"] for k in keys], lambda v: f"{v:.0f}")
+        frame(axB, "Mean response length (tokens)", (0, 600), [0, 200, 400, 600])
+        _title(axB, "B  Response length", "Answers keep getting shorter")
+
+        series(axC, [unc[k]["uncapped_density_per_100tok"] for k in keys], lambda v: f"{v:.2f}",
+               where=("above", "below", "above"))
+        frame(axC, "Retractions per 100 tokens", (0, 4.2), [0, 1, 2, 3, 4])
+        ratio = unc["step424"]["uncapped_density_per_100tok"] / unc["base"]["uncapped_density_per_100tok"]
+        _title(axC, "C  Retraction density (uncapped)", f"Step 424 reaches {ratio:.1f}× the base model")
+
+        for key, name, col, mk in (("good_per_rollout", "Good  (Δ > 0.25)", GOOD, "o"),
+                                   ("harmful_per_rollout", "Harmful  (Δ < −0.25)", HARM, "^"),
+                                   ("idle_per_rollout", "Idle  (|Δ| ≤ 0.25)", IDLE, "s")):
+            axD.plot(xs, [e1b[k][key]["mean"] for k in keys], color=col, lw=2.2, marker=mk, ms=10,
+                     mec="white", mew=2, label=name, zorder=3)
+        frame(axD, "Episodes per rollout (first 12)", (0, 4.2), [0, 1, 2, 3, 4])
+        axD.legend(loc="upper left", fontsize=12, handlelength=1.8, borderaxespad=0.1)
+        _title(axD, "D  Episodes per rollout, by class", "First 12 episodes; all three classes rise at step 424")
+
+        fig.suptitle("E1b · Cornell public checkpoints: 500 test questions × 4 rollouts",
+                     x=0.0, ha="left", fontsize=15.5, fontweight="bold", color=INK)
+        fig.savefig(fig_dir / "fig3_e1b_cornell.png", bbox_inches="tight", pad_inches=0.2, facecolor="white")
+        plt.close(fig)
 
 
 def smooth(xs, w=15):
@@ -350,172 +372,195 @@ def smooth(xs, w=15):
 
 
 def make_fig4(results_dir: Path, runs_dir: Path, fig_dir: Path, tau: float = 0.25):
-    e3_eval_path = results_dir / "e3_eval_summary.json"
-    conds = [
-        ("a_outcome", "A: Outcome only", "#2b6cb0"),
-        ("b_penalize_all", "B: Penalize all", "#d64545"),
-        ("c_penalize_bad", "C: Penalize bad", "#2e8b57"),
-        ("d_cpmi_offset", "D: Signed Δ offset", "#805ad5"),
+    ev = json.loads((results_dir / "e3_eval_summary.json").read_text())["runs"]
+    conds = [  # (run folder / eval key, row label, color)
+        ("a_outcome", "A  Outcome only", INK),
+        ("b_penalize_all", "B  Penalize all", ORANGE),
+        ("c_penalize_bad", "C  Penalize bad", AQUA),
+        ("d_cpmi_offset", "D  Signed Δ offset", VIOLET),
     ]
     curves = {}
     for folder, label, color in conds:
-        p = runs_dir / "e3" / folder / "train_log.jsonl"
-        if not p.exists():
-            continue
-        logs = [json.loads(l) for l in open(p)]
+        logs = [json.loads(l) for l in open(runs_dir / "e3" / folder / "train_log.jsonl")]
         rdir = runs_dir / "e3" / folder / "rollouts"
-        steps, acc, good, bad, toks = [], [], [], [], []
+        steps, good, bad = [], [], []
         for entry in logs:
             st = entry["step"]
             rf = rdir / f"step{st:04d}.jsonl"
-            steps.append(st); acc.append(entry["acc"] * 100); toks.append(entry["len"])
+            steps.append(st)
             if rf.exists():
                 recs = [json.loads(l) for l in open(rf)]
-                g = sum(e["delta"] > tau for r in recs for e in r["episodes"]) / max(1, len(recs))
-                b = sum(e["delta"] <= tau for r in recs for e in r["episodes"]) / max(1, len(recs))
-                good.append(g); bad.append(b)
+                good.append(sum(e["delta"] > tau for r in recs for e in r["episodes"]) / max(1, len(recs)))
+                bad.append(sum(e["delta"] <= tau for r in recs for e in r["episodes"]) / max(1, len(recs)))
             else:
                 good.append(entry["good_per_rollout"]); bad.append(entry["bad_per_rollout"])
-        curves[folder] = (label, color, steps, acc, good, bad, toks)
+        curves[folder] = (label, color, steps, good, bad)
 
-    if not curves:
-        return
+    rows = [("base", "Base (no RL)", IDLE)] + conds
+    ys = np.arange(len(rows))[::-1] + 1
 
-    has_eval = e3_eval_path.exists()
-    fig, axes = plt.subplots(2 if has_eval else 1, 3, figsize=(13.6, 7.3 if has_eval else 3.7))
-    top = axes[0] if has_eval else axes
+    with plt.rc_context(STYLE):
+        fig = plt.figure(figsize=(11, 9.6), layout="constrained")
+        fig.get_layout_engine().set(wspace=0.06)
+        gs = fig.add_gridspec(2, 2, height_ratios=[1, 1.1])
+        axA, axB = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+        axC, axD = fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])
 
-    for folder, (label, color, st, acc, g, b, toks) in curves.items():
-        top[0].plot(st, smooth(acc, 20), lw=2, color=color, label=label)
-        top[1].plot(st, smooth(b, 20), lw=2, color=color, label=label)
-        top[2].plot(st, smooth(g, 20), lw=2, color=color, label=label)
-    top[0].set_title("A. Train Rollout Accuracy (20-step MA)"); top[0].set_ylabel("Accuracy (%)"); top[0].set_xlabel("GRPO step")
-    top[1].set_title(f"B. Bad Retractions / Rollout (Δ ≤ {tau})"); top[1].set_ylabel("Bad / rollout"); top[1].set_xlabel("GRPO step")
-    top[2].set_title(f"C. Good Retractions / Rollout (Δ > {tau})"); top[2].set_ylabel("Good / rollout"); top[2].set_xlabel("GRPO step")
-    top[0].legend(fontsize=8.3, frameon=False)
+        for ax, metric, xmax in ((axA, "bad_per_rollout", 5.0), (axB, "good_per_rollout", 3.0)):
+            for y, (k, _, col) in zip(ys, rows):
+                m = ev[k][metric]
+                _ci_row(ax, y, m["mean"], m["ci95"][0], m["ci95"][1], col)
+                ax.annotate(f"{m['mean']:.2f}", (m["ci95"][1], y), xytext=(9, 0), textcoords="offset points",
+                            ha="left", va="center", fontsize=12, color=INK)
+            ax.set_xlim(0, xmax)
+            ax.set_ylim(0.4, len(rows) + 0.6)
+            _clean(ax, "x")
+            ax.set_xlabel("Episodes per rollout")
+        axA.set_yticks(ys, [lbl for _, lbl, _ in rows])
+        axB.set_yticks(ys, [""] * len(rows))
+        _title(axA, "A  Bad retractions (test, step 250)", "Δ ≤ 0.25, first 12 episodes; dot = mean, line = 95% CI")
+        _title(axB, "B  Good retractions (same rows)", "Δ > 0.25")
 
-    if has_eval:
-        ev = json.loads(e3_eval_path.read_text())["runs"]
-        bot = axes[1]
-        order = [
-            ("base", "Base", "#718096"),
-            ("a_outcome", "A\nOutcome", "#2b6cb0"),
-            ("b_penalize_all", "B\nPen. All", "#d64545"),
-            ("c_penalize_bad", "C\nPen. Bad", "#2e8b57"),
-            ("d_cpmi_offset", "D\nSigned Δ", "#805ad5"),
-        ]
-        order = [o for o in order if o[0] in ev]
-        xs = np.arange(len(order))
-        a_acc = ev["a_outcome"]["acc"]["mean"] * 100.0
-        for ax, metric, ylabel, title, scale, fmt in [
-            (bot[0], "acc", "Test accuracy (%)", "D. Test Accuracy (Step 250, 1,000q × 4)", 100.0, "{:.1f}%"),
-            (bot[1], "bad_per_rollout", "Bad / rollout", f"E. Test Bad Retractions (Δ ≤ {tau})", 1.0, "{:.2f}"),
-            (bot[2], "good_per_rollout", "Good / rollout", f"F. Test Good Retractions (Δ > {tau})", 1.0, "{:.2f}"),
-        ]:
-            ms = [ev[k][metric]["mean"] * scale for k, _, _ in order]
-            lo = [(ev[k][metric]["mean"] - ev[k][metric]["ci95"][0]) * scale for k, _, _ in order]
-            hi = [(ev[k][metric]["ci95"][1] - ev[k][metric]["mean"]) * scale for k, _, _ in order]
-            ymax = max(m + h for m, h in zip(ms, hi))
-            ax.bar(xs, ms, yerr=[lo, hi], capsize=4, color=[c for _, _, c in order], width=0.56, alpha=0.9)
-            if metric == "acc":
-                ax.axhline(a_acc, color="#2b6cb0", ls="--", lw=1.1, alpha=0.75)
-            for xi, m, hi_i in zip(xs, ms, hi):
-                ax.text(xi, m + hi_i + ymax * 0.025, fmt.format(m), ha="center", va="bottom", fontsize=8.5)
-            ax.set_ylim(0, ymax * 1.18)
-            ax.set_ylabel(ylabel)
-            ax.set_xticks(xs); ax.set_xticklabels([lbl for _, lbl, _ in order], fontsize=9)
-            ax.set_title(title)
+        for ax, idx, ttl in ((axC, 4, "C  Bad retractions during training"), (axD, 3, "D  Good retractions during training")):
+            for folder, (label, color, st, g, b) in curves.items():
+                ax.plot(st, smooth((g, b)[idx - 3], 20), lw=2.2, color=color, label=label)
+            _clean(ax)
+            ax.set_xlim(0, 252)
+            ax.set_xlabel("GRPO step")
+            ax.set_ylabel("Episodes per rollout")
+            _title(ax, ttl, "Per rollout, 20-step moving average")
+        axC.set_ylim(0, 4.6)
+        axD.set_ylim(0, 2.9)
+        axC.legend(loc="lower left", fontsize=12, handlelength=1.8, borderaxespad=0.1)
 
-    fig.tight_layout()
-    fig.savefig(fig_dir / "fig4_e3_results.png", bbox_inches="tight")
-    plt.close(fig)
+        fig.suptitle("E3 · Retraction-shaping conditions (Qwen3-4B LoRA GRPO, 250 steps, seed 0)",
+                     x=0.0, ha="left", fontsize=15.5, fontweight="bold", color=INK)
+        fig.text(0.0, -0.01, "Test: 1,000 questions × 4 rollouts. CIs are question-cluster bootstrap and exclude "
+                 "training-seed variance. Test accuracy for all runs is in Figure 5.",
+                 ha="left", va="top", fontsize=12, color=INK2)
+        fig.savefig(fig_dir / "fig4_e3_results.png", bbox_inches="tight", pad_inches=0.2, facecolor="white")
+        plt.close(fig)
 
 
 def make_fig5(results_dir: Path, fig_dir: Path):
-    diag_path = results_dir / "e3_diagnostics_summary.json"
-    if not diag_path.exists():
-        return
-    diag = json.loads(diag_path.read_text())
+    diag = json.loads((results_dir / "e3_diagnostics_summary.json").read_text())
     runs = diag["all_vs_a"]["runs"]
-    kl_info = diag["training_kl_and_offset"]
-
-    order = [
-        ("a_outcome", "A (s0)", "#2b6cb0"),
-        ("a_outcome_s1", "A (s1)", "#63b3ed"),
-        ("d_shuffle", "D-shuf", "#b794f4"),
-        ("d_cpmi_offset", "D (s0)", "#805ad5"),
-        ("d_cpmi_offset_s1", "D (s1)", "#6b46c1"),
-        ("c_random", "C-rand", "#68d391"),
-        ("b_penalize_all", "B: All", "#d64545"),
-        ("c_penalize_bad", "C: Bad", "#2e8b57"),
-        ("c_nomarker", "C-nomk", "#dd6b20"),
+    tk = diag["training_kl_and_offset"]
+    order = [  # (key, row label, color, hollow = matched control)
+        ("a_outcome", "A  seed 0", INK, False),
+        ("a_outcome_s1", "A  seed 1", INK, False),
+        ("d_cpmi_offset", "D  seed 0", VIOLET, False),
+        ("d_cpmi_offset_s1", "D  seed 1", VIOLET, False),
+        ("d_shuffle", "D-shuffle (control)", VIOLET, True),
+        ("b_penalize_all", "B  Penalize all", ORANGE, False),
+        ("c_penalize_bad", "C  Penalize bad", AQUA, False),
+        ("c_random", "C-random (control)", AQUA, True),
+        ("c_nomarker", "C-nomarker (control)", AQUA, True),
+        ("base", "Base (no RL)", IDLE, False),
     ]
-    fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.3))
-
-    # Panel A: Test Accuracy across all 9 RL runs
-    ax = axes[0]
-    xs = np.arange(len(order))
-    accs = [runs[k]["acc"]["mean"] * 100 for k, _, _ in order]
-    lo = [(runs[k]["acc"]["mean"] - runs[k]["acc"]["ci95"][0]) * 100 for k, _, _ in order]
-    hi = [(runs[k]["acc"]["ci95"][1] - runs[k]["acc"]["mean"]) * 100 for k, _, _ in order]
+    ys = [10.6, 9.8, 8.4, 7.6, 6.8, 5.4, 4.0, 3.2, 2.4, 1.0]
+    seps = [9.1, 6.1, 4.7, 1.7]
     a_mean = 0.5 * (runs["a_outcome"]["acc"]["mean"] + runs["a_outcome_s1"]["acc"]["mean"]) * 100
-    ax.axhline(a_mean, color="#2b6cb0", ls="--", lw=1.1, alpha=0.75, label=f"A 2-seed mean ({a_mean:.1f}%)")
-    ax.bar(xs, accs, yerr=[lo, hi], capsize=3, color=[c for _, _, c in order], width=0.64, alpha=0.92)
-    for xi, m, h in zip(xs, accs, hi):
-        ax.text(xi, m + h + 0.6, f"{m:.1f}", ha="center", va="bottom", fontsize=7.6)
-    ax.set_ylim(38, 64)
-    ax.set_xticks(xs); ax.set_xticklabels([l for _, l, _ in order], fontsize=8.0, rotation=28, ha="right")
-    ax.set_ylabel("Test accuracy (%)")
-    ax.set_title("A. No Shaping Beats Outcome-Only A (1,000q × 4)")
-    ax.legend(fontsize=8.0, frameon=False, loc="upper right")
 
-    # Panel B: Good share (%) invariance
-    ax = axes[1]
-    shares = [runs[k]["good_share_of_episodes"] * 100 for k, _, _ in order]
-    base_share = runs["base"]["good_share_of_episodes"] * 100
-    ax.axhline(base_share, color="#718096", ls=":", lw=1.2, label=f"Base ({base_share:.1f}%)")
-    ax.bar(xs, shares, color=[c for _, _, c in order], width=0.64, alpha=0.92)
-    for xi, s in zip(xs, shares):
-        ax.text(xi, s + 0.7, f"{s:.1f}%", ha="center", va="bottom", fontsize=7.5)
-    ax.set_ylim(0, 54)
-    ax.set_xticks(xs); ax.set_xticklabels([l for _, l, _ in order], fontsize=8.0, rotation=28, ha="right")
-    ax.set_ylabel("Good retraction share (%)")
-    ax.set_title("B. Good Share Stays ~40% Across All Controls")
-    ax.legend(fontsize=8.0, frameon=False, loc="upper right")
+    with plt.rc_context(STYLE):
+        fig = plt.figure(figsize=(11, 10.4), layout="constrained")
+        fig.get_layout_engine().set(wspace=0.06)
+        gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1], width_ratios=[1.45, 1])
+        axA, axB = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+        axC = fig.add_subplot(gs[1, 0])
+        axD = fig.add_subplot(gs[1, 1], sharey=axC)
 
-    # Panel C: Policy KL drift vs Test Accuracy
-    ax = axes[2]
-    kls = [kl_info[k]["last20_kl"] for k, _, _ in order]
-    for (k, lbl, col), xk, ya in zip(order, kls, accs):
-        ax.scatter(xk, ya, color=col, s=68, zorder=3, edgecolors="#222", linewidths=0.6)
-    # Manual non-overlapping label offsets (in points)
-    offsets = {
-        "a_outcome": (6, 4),
-        "a_outcome_s1": (-4, -13),
-        "d_shuffle": (6, 4),
-        "d_cpmi_offset_s1": (-6, -13),
-        "d_cpmi_offset": (6, -3),
-        "b_penalize_all": (-26, -13),
-        "c_penalize_bad": (6, -5),
-        "c_random": (6, 4),
-        "c_nomarker": (-46, 7),
-    }
-    for (k, lbl, col), xk, ya in zip(order, kls, accs):
-        dx, dy = offsets.get(k, (5, 4))
-        ax.annotate(lbl, (xk, ya), textcoords="offset points", xytext=(dx, dy), fontsize=8.0)
-    # Trendline
-    z = np.polyfit(kls, accs, 1)
-    xr = np.linspace(min(kls) - 0.05, max(kls) + 0.05, 50)
-    ax.plot(xr, np.polyval(z, xr), ls="--", lw=1.1, color="#555", alpha=0.6)
-    r = float(np.corrcoef(kls, accs)[0, 1])
-    ax.set_xlim(0.32, 2.15); ax.set_ylim(43.5, 58.5)
-    ax.set_xlabel("Final 20-step mean KL from frozen base")
-    ax.set_ylabel("Test accuracy (%)")
-    ax.set_title(f"C. KL Drift Co-Occurs With Acc Drop (r = {r:.2f})")
+        # A. Test accuracy, grouped by family; value column at right
+        for y, (k, lbl, col, hol) in zip(ys, order):
+            a = runs[k]["acc"]
+            _ci_row(axA, y, a["mean"] * 100, a["ci95"][0] * 100, a["ci95"][1] * 100, col, hollow=hol)
+            axA.text(65.6, y, _r1(a["mean"] * 100), ha="right", va="center", fontsize=12.5, color=INK)
+        axA.axvline(a_mean, color=AXIS, lw=1.4, zorder=1)
+        axA.text(a_mean, 11.25, f"A mean {_r1(a_mean)}", ha="center", va="bottom", fontsize=11.5, color=INK2)
+        axA.set_xlim(40, 66)
+        axA.set_xticks([40, 45, 50, 55, 60])
+        axA.set_xlabel("Test accuracy (%)")
+        _title(axA, "A  Test accuracy at step 250", "No shaping condition beats outcome-only A")
 
-    fig.tight_layout()
-    fig.savefig(fig_dir / "fig5_e3_diagnostics.png", bbox_inches="tight")
-    plt.close(fig)
+        # B. Good-retraction share, same rows
+        base_share = runs["base"]["good_share_of_episodes"] * 100
+        for y, (k, lbl, col, hol) in zip(ys, order):
+            s = runs[k]["good_share_of_episodes"] * 100
+            if hol:
+                axB.plot(s, y, "o", ms=10, mfc="white", mec=col, mew=2.4, zorder=3)
+            else:
+                axB.plot(s, y, "o", ms=11, color=col, mec="white", mew=2, zorder=3)
+        axB.axvline(base_share, color=AXIS, lw=1.4, zorder=1)
+        axB.set_xlim(30, 50)
+        axB.set_xticks([30, 35, 40, 45, 50])
+        axB.set_xlabel("Good share of episodes (%)")
+        _title(axB, "B  Good-retraction share (same rows)", "Stays near 40% in every run")
+
+        for ax in (axA, axB):
+            for s in seps:
+                ax.axhline(s, color=GRID, lw=1.0)
+            ax.set_ylim(0.4, 11.9)
+            _clean(ax, "x")
+        axA.set_yticks(ys, [lbl for _, lbl, _, _ in order])
+        axB.set_yticks(ys, [""] * len(ys))
+
+        # C, D. Accuracy vs final KL and vs early penalty mass (same y)
+        rl = [o for o in order if o[0] != "base"]
+
+        def scatter(ax, xkey, labels):
+            for k, lbl, col, hol in rl:
+                xv, yv = tk[k][xkey], runs[k]["acc"]["mean"] * 100
+                if hol:
+                    ax.plot(xv, yv, "o", ms=11, mfc="white", mec=col, mew=2.4, zorder=3)
+                else:
+                    ax.plot(xv, yv, "o", ms=12, color=col, mec="white", mew=2, zorder=3)
+            for text, (x, y), (dx, dy), ha in labels:
+                ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, va="center",
+                            fontsize=12, color=INK)
+            _clean(ax)
+
+        acc = {k: runs[k]["acc"]["mean"] * 100 for k, _, _, _ in rl}
+        kl = {k: tk[k]["last20_kl"] for k, _, _, _ in rl}
+        off = {k: tk[k]["approx_offset_per_rollout_s1_60"] for k, _, _, _ in rl}
+        r_kl = float(np.corrcoef(list(kl.values()), list(acc.values()))[0, 1])
+        r_off = float(np.corrcoef(list(off.values()), list(acc.values()))[0, 1])
+        scatter(axC, "last20_kl", [
+            ("A ×2", (kl["a_outcome"], acc["a_outcome"]), (0, 16), "center"),
+            ("D-shuffle", (kl["d_shuffle"], acc["d_shuffle"]), (12, 6), "left"),
+            ("D ×2", (0.5 * (kl["d_cpmi_offset"] + kl["d_cpmi_offset_s1"]), acc["d_cpmi_offset_s1"]), (0, -20), "center"),
+            ("B", (kl["b_penalize_all"], acc["b_penalize_all"]), (-14, 0), "right"),
+            ("C", (kl["c_penalize_bad"], acc["c_penalize_bad"]), (14, 0), "left"),
+            ("C-random", (kl["c_random"], acc["c_random"]), (14, 0), "left"),
+            ("C-nomarker", (kl["c_nomarker"], acc["c_nomarker"]), (-14, 0), "right"),
+        ])
+        axC.set_xlim(0.3, 2.15)
+        axC.set_ylim(43.5, 58.5)
+        axC.set_xlabel("Mean KL from frozen base, last 20 steps")
+        axC.set_ylabel("Test accuracy (%)")
+        _title(axC, "C  Accuracy vs final KL drift", "r = " + _m(f"{r_kl:.2f}") + " across 9 runs; co-occurrence, not cause")
+
+        scatter(axD, "approx_offset_per_rollout_s1_60", [
+            ("A, D, D-shuffle", (-3, acc["a_outcome"]), (0, 16), "center"),
+            ("B", (off["b_penalize_all"], acc["b_penalize_all"]), (14, 0), "left"),
+            ("C", (off["c_penalize_bad"], acc["c_penalize_bad"]), (14, 0), "left"),
+            ("C-random", (off["c_random"], acc["c_random"]), (14, 0), "left"),
+            ("C-nomarker", (off["c_nomarker"], acc["c_nomarker"]), (14, 0), "left"),
+        ])
+        axD.set_xlim(-72, 8)
+        axD.set_xticks([-60, -40, -20, 0])
+        axD.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _m(f"{v:.0f}")))
+        axD.tick_params(labelleft=False)
+        axD.set_xlabel("Penalty per rollout, steps 1–60")
+        _title(axD, "D  Accuracy vs early penalty", "r = " + _m(f"{r_off:+.2f}") + "; same penalty (≈ \u221240), 45% to 54%")
+
+        fig.suptitle("E3 diagnostics · matched controls and second seeds (test 1,000 questions × 4, step 250)",
+                     x=0.0, ha="left", fontsize=15.5, fontweight="bold", color=INK)
+        fig.text(0.0, -0.01, "Color = condition family. Hollow = diagnostic control: C-random and D-shuffle randomize "
+                 "the labels; C-nomarker exempts marker tokens.\nCIs exclude training-seed variance "
+                 "(A seeds differ by 0.7%p).",
+                 ha="left", va="top", fontsize=12, color=INK2)
+        fig.savefig(fig_dir / "fig5_e3_diagnostics.png", bbox_inches="tight", pad_inches=0.2, facecolor="white")
+        plt.close(fig)
 
 
 if __name__ == "__main__":
