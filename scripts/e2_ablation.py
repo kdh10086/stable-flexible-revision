@@ -80,7 +80,7 @@ for kd, qid, ri, e in sel:
         prompts.append(q["prompt"] + prefix)
         meta.append((kd, qid, ri, e, side, prefix, prefix_toks))
 outs = llm.generate(prompts, sp)
-acc, mean_len, trunc_rate = {}, {}, {}
+acc, acc_cap, mean_len, trunc_rate = {}, {}, {}, {}
 for (kd, qid, ri, e, side, prefix, prefix_toks), o in zip(meta, outs):
     q = R[qid]
     if args.task == "math":
@@ -88,8 +88,10 @@ for (kd, qid, ri, e, side, prefix, prefix_toks), o in zip(meta, outs):
     else:
         al = q["aliases"]
         cs = [outcome_reward(prefix + c.text, al)["correct"] for c in o.outputs]
+    tot_lens = [prefix_toks + len(c.token_ids) for c in o.outputs]
     acc[(qid, ri, e["start"], side)] = float(np.mean(cs))
-    mean_len[(qid, ri, e["start"], side)] = float(np.mean([prefix_toks + len(c.token_ids) for c in o.outputs]))
+    acc_cap[(qid, ri, e["start"], side)] = float(np.mean([c and (tl <= args.max_tokens) for c, tl in zip(cs, tot_lens)]))
+    mean_len[(qid, ri, e["start"], side)] = float(np.mean(tot_lens))
     trunc_rate[(qid, ri, e["start"], side)] = float(np.mean([c.finish_reason == "length" for c in o.outputs]))
 
 ONLINE_KEYS = (
@@ -105,12 +107,14 @@ Path(args.out).parent.mkdir(parents=True, exist_ok=True)
 rows = []
 for kd, qid, ri, e in sel:
     a0, a1 = acc[(qid, ri, e["start"], "before")], acc[(qid, ri, e["start"], "after")]
+    ac0, ac1 = acc_cap[(qid, ri, e["start"], "before")], acc_cap[(qid, ri, e["start"], "after")]
     l0, l1 = mean_len[(qid, ri, e["start"], "before")], mean_len[(qid, ri, e["start"], "after")]
     t0, t1 = trunc_rate[(qid, ri, e["start"], "before")], trunc_rate[(qid, ri, e["start"], "after")]
     row = {
         "kind": kd, "qid": qid, "rollout": ri, "start": e["start"], "end": e["end"],
         "marker": e.get("marker"), "delta": e["delta"],
         "acc_before": a0, "acc_after": a1, "mc_delta": a1 - a0,
+        "acc_before_cap": ac0, "acc_after_cap": ac1, "mc_delta_cap": ac1 - ac0,
         "len_before": l0, "len_after": l1, "len_delta": l1 - l0,
         "trunc_before": t0, "trunc_after": t1,
         "rollout_correct": R[qid]["rollouts"][ri]["correct"], "text": e["text"],

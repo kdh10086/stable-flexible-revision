@@ -1,0 +1,91 @@
+{
+  "e1": {
+    "n_questions": 500,
+    "n_rollouts": 4000,
+    "tau": 0.25,
+    "accuracy": 0.5865,
+    "format_ok": 0.6018,
+    "truncated": 0.39,
+    "mean_tokens": 1412.4,
+    "rollouts_with_retraction": 0.9875,
+    "episodes_capped_per_rollout": 6.02,
+    "episodes_uncapped_per_rollout": 6.97,
+    "frac_exceed_cap12": 0.1598,
+    "uncapped_density_per_100tok": 0.49,
+    "n_scored_episodes": 24095,
+    "delta_quantiles": {
+      "5": -2.475,
+      "10": -1.3679,
+      "25": -0.3599,
+      "50": 0.1054,
+      "75": 0.6479,
+      "90": 1.8812,
+      "95": 3.196
+    },
+    "kind_counts": {
+      "good": 9791,
+      "idle": 7274,
+      "harmful": 7030
+    },
+    "good_share": 0.4063,
+    "online_signals": {
+      "redundant_recheck_rate": 0.8634,
+      "redundant_good_delta_rate": 0.3948,
+      "non_redundant_good_delta_rate": 0.4795,
+      "onset_entropy": {
+        "mean": 0.2807,
+        "p25": 0.0003,
+        "p50": 0.0537,
+        "p75": 0.5303
+      },
+      "ep_mean_entropy": {
+        "mean": 0.2729,
+        "p25": 0.1623,
+        "p50": 0.2466,
+        "p75": 0.3558
+      },
+      "pre_first_entropy": {
+        "mean": 0.2978,
+        "p25": 0.0,
+        "p50": 0.0175,
+        "p75": 0.5053
+      },
+      "pre_seq_entropy": {
+        "mean": 0.1853,
+        "p25": 0.0,
+        "p50": 0.0192,
+        "p75": 0.2101
+      },
+      "self_cert_first_delta": {
+        "mean": -0.0019,
+        "p25": -0.0086,
+        "p50": -0.0,
+        "p75": 0.0045
+      },
+      "self_cert_seq_delta": {
+        "mean": 0.0007,
+        "p25": -0.0058,
+        "p50": -0.0,
+        "p75": 0.0048
+      },
+      "pre_first_maxp": {
+        "mean": 0.8915,
+        "p25": 0.8514,
+        "p50": 0.9978,
+        "p75": 1.0
+      },
+      "pre_seq_conf": {
+        "mean": 0.9263,
+        "p25": 0.918,
+        "p50": 0.9966,
+        "p75": 1.0
+      },
+      "seq_conf_delta": {
+        "mean": 0.0009,
+        "p25": -0.0017,
+        "p50": 0.0,
+        "p75": 0.0018
+      }
+    }
+  }
+}

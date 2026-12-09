@@ -57,6 +57,7 @@ class SpanScore:
     delta: float
     gold_term: float
     neg_term: float
+    static_cpmi_delta: Optional[float] = None
     # Online (gold-free, observable at generation time) signals — None when compute_online=False
     onset_entropy: Optional[float] = None
     ep_mean_entropy: Optional[float] = None
@@ -82,6 +83,8 @@ class SpanScore:
             "gold_term": self.gold_term,
             "neg_term": self.neg_term,
         }
+        if self.static_cpmi_delta is not None:
+            d["static_cpmi_delta"] = self.static_cpmi_delta
         if include_online:
             d.update({
                 "onset_entropy": self.onset_entropy,
@@ -300,13 +303,14 @@ class CPMIScorer:
         return cut_to_lp
 
     @torch.no_grad()
-    def _online_probe_batch(self, kv, cuts: List[int], chunk_cuts: int = 16) -> dict:
-        """Batched greedy forced-answer probe reusing the shared KV cache.
+    def _online_probe_batch(self, kv, cuts: List[int], chunk_cuts: int = 8,
+                            first_only: bool = False) -> dict:
+        """Batched forced-answer probe reusing the shared KV cache.
 
-        For each unique cut `c`, appends `ANSWER_OPEN` and greedily decodes up to
-        `self.max_ans_tokens` tokens (stopping early once all rows in the chunk emit
-        `</answer>` or EOS). Returns per-cut first-token entropy/maxp, sequence-level
-        answer entropy/confidence, and decoded forced greedy answer string.
+        For each unique cut `c`, appends `ANSWER_OPEN` and computes first-token entropy
+        and max probability. Unless `first_only=True`, also greedily decodes up to
+        `self.max_ans_tokens` tokens (stopping early once all rows emit `</answer>` or EOS)
+        for sequence-level entropy/confidence and forced greedy answer equivalence.
         """
         n_open = len(self.open_ids)
         eos_id = self.tok.eos_token_id
@@ -325,13 +329,13 @@ class CPMIScorer:
                 att[row, L_max: L_max + n_open] = 1
                 pos[row] = torch.arange(c, c + n_open, device=self.device)
             cache = DynamicCache(ddp_cache_data=[
-                (k[:, :, :L_max].expand(B, -1, -1, -1).clone(),
-                 v[:, :, :L_max].expand(B, -1, -1, -1).clone())
+                (k[:, :, :L_max].expand(B, -1, -1, -1) if first_only else k[:, :, :L_max].expand(B, -1, -1, -1).clone(),
+                 v[:, :, :L_max].expand(B, -1, -1, -1) if first_only else v[:, :, :L_max].expand(B, -1, -1, -1).clone())
                 for k, v in kv
             ])
             cache_pos = torch.arange(L_max, L_max + n_open, device=self.device)
             out = self.model(input_ids=ids, attention_mask=att, past_key_values=cache,
-                             position_ids=pos, cache_position=cache_pos, use_cache=True)
+                             position_ids=pos, cache_position=cache_pos, use_cache=(not first_only))
             logits_last = out.logits[:, -1, :].float()
             logp = torch.log_softmax(logits_last, dim=-1)
             probs = torch.exp(logp)
@@ -341,6 +345,16 @@ class CPMIScorer:
 
             first_ents = ent.tolist()
             first_maxps = maxp.tolist()
+            if first_only:
+                for row, c in enumerate(chunk):
+                    cut_info[c] = {
+                        "first_entropy": float(first_ents[row]),
+                        "first_maxp": float(first_maxps[row]),
+                        "seq_entropy": float(first_ents[row]),
+                        "seq_conf": float(first_maxps[row]),
+                        "greedy_ans": "",
+                    }
+                continue
             gen_ids = [[int(t)] for t in next_tok.tolist()]
             gen_ents = [[float(e)] for e in first_ents]
             gen_lps = [[float(lp)] for lp in next_lp.tolist()]
@@ -429,7 +443,9 @@ class CPMIScorer:
                       gold: Optional[str] = None, negatives: Sequence[str] = (),
                       aliases: Optional[Sequence[str]] = None,
                       compute_online: bool = False,
-                      skip_gold: bool = False) -> List[SpanScore]:
+                      skip_gold: bool = False,
+                      also_static_cpmi: bool = False,
+                      online_first_only: bool = False) -> List[SpanScore]:
         """spans: list of (start_char, end_char) in `response` (thinking text offsets).
 
         When `compute_online=True`, computes all gold-free observable signals in the same
@@ -474,12 +490,13 @@ class CPMIScorer:
                     lg_ep = o.logits[0, lo:hi, :].float()
                 lp_ep = torch.log_softmax(lg_ep, dim=-1)
                 ep_mean_ents.append(float(-(torch.exp(lp_ep) * lp_ep).sum(dim=-1).mean()))
-            online_by_cut = self._online_probe_batch(kv, uniq_cuts)
+            online_by_cut = self._online_probe_batch(kv, uniq_cuts, first_only=online_first_only)
 
         # Free full logits tensor before batched answer forward passes
         del o
 
         # 2) Gold-conditioned delta (exact_complement or static_cpmi)
+        static_deltas = [None] * len(cut_pairs)
         if skip_gold or gold is None:
             gold_res = [(0.0, 0.0, 0.0) for _ in cut_pairs]
         elif self.mode == "exact_complement":
@@ -497,6 +514,18 @@ class CPMIScorer:
                 g = lp1 - lp0
                 n = _log1mexp(lp1) - _log1mexp(lp0)
                 gold_res.append((g - n, g, n))
+            if also_static_cpmi:
+                st_targets = [self._target_ids(gold)] + [self._target_ids(n) for n in negatives]
+                st_lp = self._answer_logprobs_batch(kv, uniq_cuts, st_targets)
+                static_deltas = []
+                for c0, c1 in cut_pairs:
+                    lp0, lp1 = st_lp[c0], st_lp[c1]
+                    g_st = lp1[0] - lp0[0]
+                    if len(st_targets) > 1:
+                        n_st = sum(lp1[m] - lp0[m] for m in range(1, len(st_targets))) / (len(st_targets) - 1)
+                    else:
+                        n_st = 0.0
+                    static_deltas.append(g_st - n_st)
         else:
             targets = [self._target_ids(gold)] + [self._target_ids(n) for n in negatives]
             cut_to_lp = self._answer_logprobs_batch(kv, uniq_cuts, targets)
@@ -509,6 +538,7 @@ class CPMIScorer:
                 else:
                     n = 0.0
                 gold_res.append((g - n, g, n))
+                static_deltas[len(gold_res) - 1] = g - n
 
         res = []
         for idx, ((c0, c1), (delta, g, n)) in enumerate(zip(cut_pairs, gold_res)):
@@ -517,6 +547,7 @@ class CPMIScorer:
                 red = _answers_equivalent(i0["greedy_ans"], i1["greedy_ans"], self.task)
                 res.append(SpanScore(
                     delta=delta, gold_term=g, neg_term=n,
+                    static_cpmi_delta=static_deltas[idx],
                     onset_entropy=onset_ents[idx],
                     ep_mean_entropy=ep_mean_ents[idx],
                     pre_first_entropy=i0["first_entropy"],
@@ -536,5 +567,5 @@ class CPMIScorer:
                     redundant_recheck=red,
                 ))
             else:
-                res.append(SpanScore(delta=delta, gold_term=g, neg_term=n))
+                res.append(SpanScore(delta=delta, gold_term=g, neg_term=n, static_cpmi_delta=static_deltas[idx]))
         return res

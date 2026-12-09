@@ -1,0 +1,165 @@
+{
+  "model": "/DATA/tmluser4/GUIDE-goal-drift/models/weights/gemma-4-31B-it",
+  "tau_sampling": 0.25,
+  "n_total": 100,
+  "n_valid": 100,
+  "n_distinct_qids": 100,
+  "judge_label_counts": {
+    "good": 24,
+    "idle": 74,
+    "harmful": 2
+  },
+  "delta_by_tau": {
+    "0.05": {
+      "binary_agreement": 0.42,
+      "binary_kappa": -0.0919,
+      "three_way_agreement": 0.16,
+      "cond_good_vs_harm_agr": 0.4783,
+      "cond_n": 23,
+      "by_kind_judge_good_rate": {
+        "good": 0.1964,
+        "idle": 0.25,
+        "harmful": 0.3056
+      }
+    },
+    "0.25": {
+      "binary_agreement": 0.54,
+      "binary_kappa": -0.0268,
+      "three_way_agreement": 0.33,
+      "cond_good_vs_harm_agr": 0.45,
+      "cond_n": 20,
+      "by_kind_judge_good_rate": {
+        "good": 0.225,
+        "idle": 0.1667,
+        "harmful": 0.3333
+      }
+    },
+    "0.5": {
+      "binary_agreement": 0.6,
+      "binary_kappa": -0.0101,
+      "three_way_agreement": 0.47,
+      "cond_good_vs_harm_agr": 0.4375,
+      "cond_n": 16,
+      "by_kind_judge_good_rate": {
+        "good": 0.2333,
+        "idle": 0.18,
+        "harmful": 0.4
+      }
+    },
+    "1.0": {
+      "binary_agreement": 0.67,
+      "binary_kappa": -0.0377,
+      "three_way_agreement": 0.57,
+      "cond_good_vs_harm_agr": 0.3333,
+      "cond_n": 9,
+      "by_kind_judge_good_rate": {
+        "good": 0.2,
+        "idle": 0.2254,
+        "harmful": 0.3571
+      }
+    }
+  },
+  "redundant_recheck_zero_param": {
+    "n_redundant": 91,
+    "n_non_redundant": 9,
+    "binary_agreement": 0.79,
+    "binary_kappa": 0.2678,
+    "judge_good_rate_if_redundant": 0.1978,
+    "judge_good_rate_if_non_redundant": 0.6667,
+    "judge_idle_rate_if_redundant": 0.7802,
+    "judge_harm_rate_if_redundant": 0.022
+  },
+  "signal_aurocs": {
+    "delta (exact_complement)": {
+      "auroc_good_vs_bad": 0.4221,
+      "auroc_harmful_vs_rest": 0.3265,
+      "best_insample_kappa": 0.0798,
+      "best_insample_bin_agr": 0.76,
+      "best_insample_signed_thr": 3.054
+    },
+    "static_cpmi_delta": {
+      "auroc_good_vs_bad": 0.4539,
+      "auroc_harmful_vs_rest": 0.25,
+      "best_insample_kappa": 0.0798,
+      "best_insample_bin_agr": 0.76,
+      "best_insample_signed_thr": 0.4754
+    },
+    "not_redundant_recheck": {
+      "auroc_good_vs_bad": 0.6053,
+      "auroc_harmful_vs_rest": 0.5459,
+      "best_insample_kappa": 0.2678,
+      "best_insample_bin_agr": 0.79,
+      "best_insample_signed_thr": -1.0
+    },
+    "onset_entropy": {
+      "auroc_good_vs_bad": 0.4984,
+      "auroc_harmful_vs_rest": 0.2806,
+      "best_insample_kappa": 0.0706,
+      "best_insample_bin_agr": 0.4,
+      "best_insample_signed_thr": 0.0002
+    },
+    "ep_mean_entropy": {
+      "auroc_good_vs_bad": 0.4298,
+      "auroc_harmful_vs_rest": 0.3571,
+      "best_insample_kappa": 0.0915,
+      "best_insample_bin_agr": 0.73,
+      "best_insample_signed_thr": 0.4885
+    },
+    "pre_first_entropy": {
+      "auroc_good_vs_bad": 0.6541,
+      "auroc_harmful_vs_rest": 0.3673,
+      "best_insample_kappa": 0.2273,
+      "best_insample_bin_agr": 0.69,
+      "best_insample_signed_thr": 0.165
+    },
+    "pre_seq_entropy": {
+      "auroc_good_vs_bad": 0.6595,
+      "auroc_harmful_vs_rest": 0.3776,
+      "best_insample_kappa": 0.2322,
+      "best_insample_bin_agr": 0.68,
+      "best_insample_signed_thr": 0.0565
+    },
+    "self_cert_first_delta": {
+      "auroc_good_vs_bad": 0.5554,
+      "auroc_harmful_vs_rest": 0.5969,
+      "best_insample_kappa": 0.3375,
+      "best_insample_bin_agr": 0.81,
+      "best_insample_signed_thr": 0.0756
+    },
+    "self_cert_seq_delta": {
+      "auroc_good_vs_bad": 0.5373,
+      "auroc_harmful_vs_rest": 0.6735,
+      "best_insample_kappa": 0.2327,
+      "best_insample_bin_agr": 0.76,
+      "best_insample_signed_thr": 0.0258
+    },
+    "maxp_first_delta": {
+      "auroc_good_vs_bad": 0.5524,
+      "auroc_harmful_vs_rest": 0.1888,
+      "best_insample_kappa": 0.2466,
+      "best_insample_bin_agr": 0.78,
+      "best_insample_signed_thr": 0.0673
+    },
+    "seq_conf_delta": {
+      "auroc_good_vs_bad": 0.5148,
+      "auroc_harmful_vs_rest": 0.2245,
+      "best_insample_kappa": 0.1588,
+      "best_insample_bin_agr": 0.75,
+      "best_insample_signed_thr": 0.0629
+    },
+    "neg_pre_first_maxp": {
+      "auroc_good_vs_bad": 0.648,
+      "auroc_harmful_vs_rest": 0.3571,
+      "best_insample_kappa": 0.2424,
+      "best_insample_bin_agr": 0.7,
+      "best_insample_signed_thr": -0.9597
+    },
+    "neg_pre_seq_conf": {
+      "auroc_good_vs_bad": 0.6497,
+      "auroc_harmful_vs_rest": 0.3724,
+      "best_insample_kappa": 0.2368,
+      "best_insample_bin_agr": 0.67,
+      "best_insample_signed_thr": -0.9875
+    }
+  }
+}

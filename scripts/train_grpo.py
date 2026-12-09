@@ -179,11 +179,14 @@ for step in range(start_step + 1, n_steps + 1):
             prep_rows.append((q, o, text, ids, fin, sc, float(adv), eps, len(all_eps), spans, negs))
 
     # Online signals on live policy (gold-free, reference-free) when requested
+    _first_only_rules = {"low_pre_first_entropy", "low_onset_entropy", "low_self_cert_first_delta", "low_maxp_first_delta"}
+    on_first_only = args.online_rule in _first_only_rules
     live_online = [None] * len(prep_rows)
     if is_online_cond and args.online_source == "policy":
         for idx, (q, o, text, ids, fin, sc, adv, eps, n_uncap, spans, negs) in enumerate(prep_rows):
             live_online[idx] = scorer.score_rollout(
-                o.prompt, text, spans, gold=None, compute_online=True, skip_gold=True
+                o.prompt, text, spans, gold=None, compute_online=True, skip_gold=True,
+                online_first_only=on_first_only,
             )
 
     # Reference-model delta (and ref online signals if online_source=='ref')
@@ -193,6 +196,7 @@ for step in range(start_step + 1, n_steps + 1):
             ref_scores = scorer.score_rollout(
                 o.prompt, text, spans, q["value"], negs, aliases=q.get("aliases"),
                 compute_online=ref_online_flag, skip_gold=False,
+                online_first_only=on_first_only,
             )
             deltas = [s.delta for s in ref_scores]
             on_scores = live_online[idx] if live_online[idx] is not None else (ref_scores if ref_online_flag else None)
@@ -227,13 +231,15 @@ for step in range(start_step + 1, n_steps + 1):
                 os_i = on_scores[ei]
                 er["online_bad"] = bool(on_flags[ei])
                 er["redundant_recheck"] = os_i.redundant_recheck
+                er["pre_first_entropy"] = os_i.pre_first_entropy
                 er["pre_seq_entropy"] = os_i.pre_seq_entropy
+                er["self_cert_first_delta"] = os_i.self_cert_first_delta
                 er["self_cert_seq_delta"] = os_i.self_cert_seq_delta
                 er["onset_entropy"] = os_i.onset_entropy
                 if args.debug and step == 1 and bi < 2 and ei < 3:
                     print(f"[DEBUG step=1 bi={bi} ei={ei}] delta={d:+.3f} on_bad={on_flags[ei]} off={f:+.2f} "
-                          f"red={os_i.redundant_recheck} preH={os_i.pre_seq_entropy:.3f} "
-                          f"certD={os_i.self_cert_seq_delta:+.3f} ans=({os_i.pre_greedy_ans!r}->{os_i.post_greedy_ans!r})",
+                          f"red={os_i.redundant_recheck} preH1={os_i.pre_first_entropy:.3f} "
+                          f"certD1={os_i.self_cert_first_delta:+.3f} ans=({os_i.pre_greedy_ans!r}->{os_i.post_greedy_ans!r})",
                           flush=True)
             ep_recs.append(er)
         recs.append({"qid": q["qid"], "text": text, "answer": sc["answer"], "correct": sc["correct"],
@@ -244,6 +250,7 @@ for step in range(start_step + 1, n_steps + 1):
     t_score = time.time() - t0 - t_gen
 
     # ---- one on-policy policy-gradient step (token-mean over the whole batch) ----
+    torch.cuda.empty_cache()
     policy.train()
     n_resp = sum(len(ids) for _, ids, _ in samples)
     opt.zero_grad(set_to_none=True)
@@ -262,26 +269,33 @@ for step in range(start_step + 1, n_steps + 1):
             adv[j, len(p): n] = torch.from_numpy(a)
             rmask[j, len(p): n] = 1.0
         ids, att, adv, rmask = ids.cuda(), att.cuda(), adv.cuda(), rmask.cuda()
-        logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1].float()
-        logp = torch.log_softmax(logits, dim=-1).gather(-1, ids[:, 1:].unsqueeze(-1)).squeeze(-1)
+        tgt = ids[:, 1:]
+        logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1]
+        logp = -torch.nn.functional.cross_entropy(
+            logits.float().reshape(-1, logits.size(-1)), tgt.reshape(-1), reduction="none"
+        ).view_as(tgt)
         del logits
         a = adv[:, 1:]
         pg_loss = -(a * logp).sum() / n_resp
         if args.kl_coef > 0.0:
             with torch.no_grad(), policy.disable_adapter():
-                ref_logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1].float()
-                ref_logp = torch.log_softmax(ref_logits, dim=-1).gather(-1, ids[:, 1:].unsqueeze(-1)).squeeze(-1)
+                ref_logits = policy(input_ids=ids, attention_mask=att).logits[:, :-1]
+                ref_logp = -torch.nn.functional.cross_entropy(
+                    ref_logits.float().reshape(-1, ref_logits.size(-1)), tgt.reshape(-1), reduction="none"
+                ).view_as(tgt)
                 del ref_logits
             diff = (ref_logp - logp).clamp(-10.0, 10.0)
             kl_tok = torch.exp(diff) - diff - 1.0
             kl_loss = (kl_tok * rmask[:, 1:]).sum() / n_resp
             loss = pg_loss + args.kl_coef * kl_loss
             kl_sum += float(kl_loss.detach())
+            del ref_logp
         else:
             loss = pg_loss
         loss.backward()
         loss_sum += float(loss.detach())
         del logp
+    torch.cuda.empty_cache()
     gnorm = float(torch.nn.utils.clip_grad_norm_([p for p in policy.parameters() if p.requires_grad], 1.0))
     opt.step()
     policy.save_pretrained(str(adapter_dir))
