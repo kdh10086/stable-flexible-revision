@@ -1,0 +1,26 @@
+{
+  "train_source": "DigitalLearningGmbH/MATH-lighteval (train)",
+  "test_source": "HuggingFaceH4/MATH-500 (test)",
+  "seed": 0,
+  "n_train_raw": 7500,
+  "dropped_empty_boxed": 2,
+  "dropped_overlap": 0,
+  "n_train": 7498,
+  "n_test": 500,
+  "normalized_overlap_after_split": 0,
+  "train_level_counts": {
+    "0": 2,
+    "1": 564,
+    "2": 1348,
+    "3": 1592,
+    "4": 1690,
+    "5": 2302
+  },
+  "test_level_counts": {
+    "1": 43,
+    "2": 90,
+    "3": 105,
+    "4": 128,
+    "5": 134
+  }
+}
