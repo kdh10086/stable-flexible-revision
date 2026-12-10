@@ -53,6 +53,14 @@ def q_metrics(qs, tau, raw_map=None):
             n_red = float(np.mean([sum(bool(e.get("redundant_recheck")) for e in r["episodes"]) for r in rs]))
         else:
             n_red = 0.0
+        # Optional online pre_first_entropy high/low breakdown (online_thresh=0.165)
+        has_ent = any("pre_first_entropy" in e and e["pre_first_entropy"] is not None for r in rs for e in r["episodes"])
+        if has_ent:
+            n_high_ent = float(np.mean([sum((e.get("pre_first_entropy") or 0.0) > 0.165 for e in r["episodes"]) for r in rs]))
+            n_low_ent = float(np.mean([sum((e.get("pre_first_entropy") or 0.0) <= 0.165 for e in r["episodes"]) for r in rs]))
+            tot_high_ent = float(sum(sum((e.get("pre_first_entropy") or 0.0) > 0.165 for e in r["episodes"]) for r in rs))
+        else:
+            n_high_ent, n_low_ent, tot_high_ent = 0.0, 0.0, 0.0
         rows.append({
             "qid": q["qid"], "level": q.get("level", 0),
             "acc": acc, "format_ok": fmt, "reward": rew, "truncated": trunc,
@@ -62,17 +70,19 @@ def q_metrics(qs, tau, raw_map=None):
             "density_uncapped_100tok": dens_uncap,
             "good_per_rollout": n_good, "bad_per_rollout": n_bad,
             "idle_per_rollout": n_idle, "harmful_per_rollout": n_harm,
+            "high_ent_per_rollout": n_high_ent, "low_ent_per_rollout": n_low_ent,
             "redundant_per_rollout": n_red,
             "total_uncap": float(sum(uncap_list)),
             "total_toks": float(sum(r["n_tokens"] for r in rs)),
             "total_good": float(sum(sum(e["delta"] > tau for e in r["episodes"]) for r in rs)),
+            "total_high_ent": tot_high_ent,
             "total_ep": float(sum(len(r["episodes"]) for r in rs)),
         })
     return rows
 
 
 def summarize(rows, n_boot=2000, seed=0):
-    skip = {"qid", "level", "total_uncap", "total_toks", "total_good", "total_ep"}
+    skip = {"qid", "level", "total_uncap", "total_toks", "total_good", "total_high_ent", "total_ep"}
     keys = [k for k in rows[0] if k not in skip]
     rng = np.random.default_rng(seed)
     n = len(rows)
@@ -94,11 +104,15 @@ def summarize(rows, n_boot=2000, seed=0):
         "ci95": [float(np.percentile(d_boots, 2.5)), float(np.percentile(d_boots, 97.5))],
     }
     t_good = np.array([r["total_good"] for r in rows], dtype=float)
+    t_he = np.array([r["total_high_ent"] for r in rows], dtype=float)
     t_ep = np.array([r["total_ep"] for r in rows], dtype=float)
     gs_boots = t_good[idx_mat].sum(axis=1) / np.maximum(1.0, t_ep[idx_mat].sum(axis=1))
+    he_boots = t_he[idx_mat].sum(axis=1) / np.maximum(1.0, t_ep[idx_mat].sum(axis=1))
     out["good_share_of_episodes"] = float(t_good.sum() / max(1.0, t_ep.sum()))
     out["good_share_ci95"] = [float(np.percentile(gs_boots, 2.5)), float(np.percentile(gs_boots, 97.5))]
     out["bad_share_of_episodes"] = 1.0 - out["good_share_of_episodes"]
+    out["high_ent_share_of_episodes"] = float(t_he.sum() / max(1.0, t_ep.sum()))
+    out["high_ent_share_ci95"] = [float(np.percentile(he_boots, 2.5)), float(np.percentile(he_boots, 97.5))]
     # Per-level accuracy breakdown
     lvls = sorted({r["level"] for r in rows if r["level"]})
     out["acc_by_level"] = {
@@ -124,6 +138,21 @@ def paired_diff(rows_a, rows_b, n_boot=2000, seed=0):
         out[k] = {
             "diff": float(diffs.mean()),
             "ci95": [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))],
+        }
+    # Ratio-of-sums paired differences for good_share and high_ent_share
+    for label, num_k in (("good_share", "total_good"), ("high_ent_share", "total_high_ent")):
+        na = np.array([map_a[q][num_k] for q in common], dtype=float)
+        da = np.array([map_a[q]["total_ep"] for q in common], dtype=float)
+        nb = np.array([map_b[q][num_k] for q in common], dtype=float)
+        db = np.array([map_b[q]["total_ep"] for q in common], dtype=float)
+        diff_pt = float(nb.sum() / max(1.0, db.sum()) - na.sum() / max(1.0, da.sum()))
+        diff_boots = (
+            nb[idx_mat].sum(axis=1) / np.maximum(1.0, db[idx_mat].sum(axis=1))
+            - na[idx_mat].sum(axis=1) / np.maximum(1.0, da[idx_mat].sum(axis=1))
+        )
+        out[label] = {
+            "diff": diff_pt,
+            "ci95": [float(np.percentile(diff_boots, 2.5)), float(np.percentile(diff_boots, 97.5))],
         }
     return out
 

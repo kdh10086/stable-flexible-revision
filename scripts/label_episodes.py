@@ -27,6 +27,8 @@ ap.add_argument("--max_episodes", type=int, default=12, help="per rollout cap (c
 ap.add_argument("--mode", choices=("exact_complement", "static_cpmi"), default="exact_complement")
 ap.add_argument("--compute_online", action="store_true",
                 help="also compute gold-free online signals in the same KV-cache pass")
+ap.add_argument("--online_first_only", action="store_true",
+                help="fast mode for --compute_online: compute first-token entropy/maxp only (skip greedy decode)")
 ap.add_argument("--also_static_cpmi", action="store_true",
                 help="also compute static_cpmi_delta in the same KV-cache pass")
 ap.add_argument("--skip_gold", action="store_true", help="skip gold delta scoring (online-only)")
@@ -76,6 +78,7 @@ with open(args.rollouts) as fin, open(args.out, "w") as fout:
                 compute_online=args.compute_online,
                 skip_gold=args.skip_gold,
                 also_static_cpmi=args.also_static_cpmi,
+                online_first_only=args.online_first_only,
             )
             n_ep += len(eps)
             ep_dicts = []
