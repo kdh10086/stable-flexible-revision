@@ -1,227 +1,303 @@
 # stable-flexible-revision
 
-**Can a verifier-free step score separate *good* from *bad* self-retractions in outcome-reward RL — and does penalizing bad retractions improve reasoning?**
+**Should RL penalize *bad* self-retractions — and can it actually tell them apart from good ones?**
 
-> **Short answer (negative result, diagnosed with matched controls):** In our TriviaQA `Qwen3-4B` LoRA-GRPO setup, a verifier-free **gold log-odds shift** scorer (an exact-complement variant of CPMI) produces a weak offline signal, **but no retraction-shaping condition outperformed the outcome-only baseline `A` (2-seed mean `56.36%`)**, and good-retraction share stayed nearly invariant (`39.6%–41.6%`) across all 9 RL runs. Four matched diagnostic controls (`C-random`, `D-shuffle`, `C-nomarker`, and 2-seed `A`/`D`) show that (i) random/shuffled offsets matched or beat the labeled conditions (`C-random 53.97% > C 51.30%`; `D-shuffle 56.00%` vs `D 55.34%`, no gain from signed `Δ` labels detected), (ii) across three conditions with nearly identical total offset (`~−40`/rollout), accuracy diverged sharply (`54.0%`, `51.3%`, `45.0%`), showing that *where* penalties fall matters more than magnitude alone, and (iii) final 20-step KL from the frozen base co-occurred closely with test accuracy (`r = −0.94`).
+<p align="left">
+  <a href="#the-short-story">Overview</a> ·
+  <a href="#part-1--triviaqa-penalties-hurt">TriviaQA (Part 1)</a> ·
+  <a href="#part-2--math-500-suppression-flips-sign">MATH-500 (Part 2)</a> ·
+  <a href="#why-this-happened">Why This Happened</a> ·
+  <a href="#method">Method</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#limitations">Limitations</a>
+</p>
 
-Toy research codebase for Konkuk University Dream Semester (2026-2), re-implementing ideas from **Atmakuru & Goyal (2026)** (TriviaQA GRPO setup, public checkpoints, Eq. 1 memorization probe), **Lee et al. (ACL 2026, CPMI)** (verifier-free step contribution), and **SRaR (arXiv:2605.17291)** (decoupled token-level advantage offset).
+When a reasoning model writes *"Wait, let me check that again..."*, it might be catching a real mistake. Or it might be burning tokens in circles.
+
+We tested verifier-free retraction penalties in `Qwen3-4B` LoRA-GRPO across two opposite regimes: **factual recall (TriviaQA)** and **multi-step math (MATH-500)**. Every labeled shaping run is paired with a batch-matched random control that applies the exact same penalty count at random.
+
+**The verdict is split in half.** Switching from TriviaQA to MATH flipped the sign of retraction suppression completely — from hurting accuracy (`−5.1%p`) to boosting it (`+8.3%p`, with shorter traces even at `8,192` tokens). Yet in *both* tasks, selective targeting never beat unselective or random penalties on accuracy.
+
+![Part 1 TriviaQA vs Part 2 MATH-500 synthesis](results/math/figures/05_triviaqa_vs_math_synthesis.png)
+
+*Figure 1. Accuracy change against outcome-only GRPO (`A`, 2-seed mean) by share of retractions penalized. Hollow circles are batch-matched random controls. Task structure flips the slope from negative to positive; selectivity loses to the gray dose–response line in both.*
 
 ---
 
-## Summary of Observed Findings
+## The Short Story
 
-1. **Outcome-only `A` beats every retraction-shaping condition, and matched random controls equal or beat labeled shaping (`E3` + Diagnostics).**
-   - On held-out TriviaQA (`1,000` test questions × `4` rollouts, fixed endpoint `step 250`), outcome-only `A` reaches `56.70%` (`seed 0`) / `56.03%` (`seed 1`, mean `56.36%`), closely reproducing Cornell's public `step 212` checkpoint (`56.5%`).
-   - All three labeled shaping conditions fall below `A`: `D` (`cpmi_offset`, signed `±0.35·clip(Δ/2)`) averages `55.34%` (`−1.33%p` on `s0`, `−0.75%p` on `s1`), `B` (`penalize_all`) scores `53.65%` (`−3.01%p`), and `C` (`penalize_bad`, `−0.35` on `Δ ≤ 0.25`) drops to `51.30%` (`−5.37%p`).
-   - **Matched controls:**
-     - `D-shuffle` (`56.00%`, `−0.73%p [−1.86, +0.28]` vs `A(s0)`) — identical offset multiset with shuffled `Δ` — differs from `D(s0)` by `+0.60%p [−0.45, +1.68]` (non-significant). **No accuracy gain from signed `Δ` label information was detected**; `D`'s smaller drop relative to `B`/`C` is consistent with its much weaker net offset (`−5.0` vs `−41.6` / `−65.8`) and lower KL (`0.65–0.77`).
-     - `C-random` (`53.97%`) significantly outperforms `C` (`51.30%`, paired diff `+2.68%p [+1.50, +3.76]`) at identical per-batch penalty count (`−42`/rollout). Rollout-level confounding was minimal (`C` penalized `56.0%` of spans in correct rollouts vs `65.6%` in incorrect rollouts; `C-random` `62.0%` vs `63.3%`), meaning `C` did worse despite penalizing correct rollouts *less* often.
-     - `C-nomarker` (`45.00%`, `−6.29%p [−7.67, −4.99]` vs `C`) — skipping leading markers (`"Wait, "`, `"No, "`, `"But wait, maybe it's "`) and penalizing only body tokens — collapsed on its single seed (`KL = 1.99`, format OK `83.4%`, uncapped retractions `10.48`/rollout, `2.20`/100 tok). Because marker-only sentences were completely exempted from penalty (allowing free-marker exploitation) and the run collapsed, `C-nomarker` does not cleanly adjudicate the surface-marker spillover hypothesis by itself; the cleaner evidence that marker spillover alone does not explain the failure is that **good-retraction share stayed near `~40%` across all 9 RL runs** and **`C-random` outperformed `C`**.
-   - **Note on seed variance:** Question-level bootstrap 95% CIs do not include training-seed variance (`A` differs by `0.70%p` between `seed 0` and `seed 1`). Consequently, `~1%p` single-seed differences (`D vs A`, `D-shuffle vs D`) lie within seed-to-seed noise, whereas larger drops (`B −3.0%p`, `C-random −2.7%p`, `C −5.4%p`, `C-nomarker −11.7%p`) clearly exceed it.
+| | Part 1 · TriviaQA (factual recall) | Part 2 · MATH-500 (multi-step reasoning) |
+|---|---|---|
+| **Base `Qwen3-4B` failure mode** | Missing parametric facts (`53.5%`, `511` tok) | Overthinking into truncation (`56.8%` at `2k`; `95%+` acc when finished) |
+| **Blind Gemma-4 judge (`n=100`)** | Post-hoc `Δ`: `56%` agr at `τ=0.25` (below `70%` target) | Post-hoc `Δ` fails (`AUROC 0.422`); **online entropy wins (`0.654–0.660`)** |
+| **Fresh OOS continuation (`n=300`)** | `Δ` `0.00%p` (`p=0.53`), `78.7%` unchanged, `+9` tok/ep | `Δ` `+2.08%p` (`p=0.072`), `74.7%` unchanged, **`+28` tok/ep (3× tax)** |
+| **RL effect vs outcome-only `A`** | Every penalty hurts (`A 56.4%` > `B 53.7%` > `C 51.3%`) | Every penalty helps (`A 65.8%` < `C/E/rand ~71.3%` < **`B 74.1%`**) |
+| **Selective vs matched random** | `C (51.3%) < C-random (54.0%)` | `C (70.9%) ≈ C-rand (71.3%)`, `E (71.3%) ≈ E-rand (71.8%)` |
+| **Did composition actually shift?** | No — good share locked at `40%` in all 9 runs | **Yes, only in online `E`** (`+4.4%p` high-entropy share vs `A`) |
+| **Winner** | **`A` (outcome only)** | **`B` (penalize all)** across `2k / 4k / 8k` budgets |
 
-2. **Static-negative CPMI inverted on open-ended QA; the gold log-odds shift fix improved judge alignment but remained below our 70% G2 target (`E1`).**
-   - Vanilla static-negative CPMI (`gold − mean(static negs)`) gave `43.0%` binary agreement (`κ = −0.14`, `AUROC = 0.387`) against blind `Gemma-4-31B-it` (`n = 100`) because hallucinating an off-pool entity depresses pooled negatives more than gold (see [`results/examples.md`](results/examples.md#4-why-static-negative-cpmi-inverts-on-open-ended-qa)).
-   - Replacing sampled negatives with the exact complement `1 − P(A*)` gives a **gold log-odds shift** (`Δ = logit P_ref(A*_pf | ≤r) − logit P_ref(A*_pf | <r)`). Against `Gemma-4-31B-it` (`n = 100` each), binary agreement rose to `56.0%` (`κ = +0.12`) at `τ = 0.25` and `67.0%` (`κ = +0.34`) at `τ = 1.0` (conditional Good-vs-Harmful directional agreement `91.5%` on the `47/100` non-idle episodes; in-sample `AUROC` on the static-CPMI 100-item tuning set rose `0.387 → 0.726`).
-   - **Gate G2 status:** Both `56%` (`τ = 0.25`) and `67%` (`τ = 1.0`) fell below our planned `70%` binary agreement gate. Because the fallback greedy-answer-transition rule showed no change on `94%` of episodes, we proceeded below threshold; the 30-case blind human sheet ([`results/human_check_30_blind.md`](results/human_check_30_blind.md)) has not yet been annotated.
+Three things stood out:
 
-3. **Fully out-of-sample `E2` continuation ablation did not reproduce an accuracy effect (`0.00%p`, `p = 0.53`, `78.7%` unchanged).**
-   - Removing an episode and continuing `8×` from the same `Qwen3-4B` model (same-model self-consistency check) on **`300` completely fresh out-of-sample episodes** (`seed = 101`, zero overlap with either formula selection or `τ` selection) yields `Good − Bad = 0.00%p [−2.99, +3.27]`, `p = 0.532`, with `78.7%` (`236/300`) having `Δacc = 0` and `Spearman ρ = 0.013`. Combining these `300` episodes with the `298` episodes sampled after formula lock (which were inspected during `τ` selection, excluding the `300` formula-tuning episodes; `n = 598`) gives `+0.79%p [−1.32, +2.84]`, `p = 0.214` (`80.1%` unchanged).
-   - Because the fresh-300 confidence interval `[−3.0, +3.3]%p` is wide enough to include the earlier mixed-sample estimate (`+1.98%p`), the accurate conclusion is that **the E2 accuracy separation was not reproduced out-of-sample and is indistinguishable from zero** (plan E2 criterion not met). *Interpretation:* On factual-recall QA (TriviaQA), retractions rarely create missing knowledge and behave largely as a symptom of uncertainty rather than a strong causal lever on final accuracy.
+- **Post-hoc gold scoring (`Δ`) broke in RL on both tasks.** On TriviaQA it did worse than random masking (`−2.7%p`). On MATH it fell below chance even on offline blind judging (`AUROC 0.422`).
+- **Online signals fixed observability.** Measuring pre-retraction answer entropy without the gold answer jumped judge AUROC to `0.654–0.660`. In RL, `E` was the only method that actually shifted retraction composition (`+2.3–2.8%p` over `E-random`, both seeds).
+- **On accuracy, global suppression still won MATH.** Penalizing *every* retraction (`B`) beat `A` by `+8.25%p` at `2,048` tokens, `+3.55%p` at `4,096`, and `+2.20%p` at `8,192` — while cutting `148` to `386` tokens per solution.
 
-4. **Cornell's public checkpoints (`E1b`) show late compulsive retraction loops after accuracy plateaus (`1.96×` uncapped density).**
-   - On `500` test questions × `4`, accuracy rises from `53.6%` (`base`) to `56.5%` (`step 212`) and plateaus at `56.6%` (`step 424`), while response length drops `517 → 406 → 318` tokens.
-   - Without the 12-episode scoring cap (which `26.0%` of base and `35.6%` of `step 424` rollouts exceeded), uncapped retractions follow a U-shape: `9.65` (`1.86`/100 tok) → `6.29` (`1.55`/100 tok at `step 212`) → **`11.62` (`3.65`/100 tok at `step 424`, `1.96×` base)**. Our 2,000-question `A` run is shorter than Cornell `step 212`, so we do not attribute the absence of inflation in `A` to KL regularization.
+---
 
-5. **Hallucination memorization (`295` 4-option MCQ probes): not detected at this scale and statistical power.**
-   - Across `A–D` (`step 250`), `P_post(hallu) − P_base(hallu)` stayed within `[−1.47, +1.40]%p` (`27–40` probes/bucket, no positive control).
+## Part 1 · TriviaQA: Penalties Hurt
+
+We started on Atmakuru & Goyal's TriviaQA setup (`3,609` train / `1,000` test, `max_tokens=1024`, `250` GRPO steps). Our outcome-only baseline `A` hit `56.7%` (`s0`) and `56.0%` (`s1`), matching Cornell's public `step 212` checkpoint (`56.5%`).
+
+Then we turned on retraction penalties. None of them beat `A`.
+
+![TriviaQA E3 results and matched diagnostic controls](results/figures/fig5_e3_diagnostics.png)
+
+*Figure 2. TriviaQA test accuracy (`1,000 × 4`, step 250), good-retraction share, and training diagnostics. Hollow markers are matched controls. Question-cluster bootstrap CIs exclude training-seed variance (`A` seeds differ by `0.7%p`).*
+
+Look at Panel B first: good-retraction share sat glued around `40%` (`39.6%–41.6%`) across all nine runs. Condition `C` was supposed to cut bad retractions while sparing good ones. Instead it shrank both together, and dropped `−5.37%p` below `A`.
+
+The diagnostic controls ruled out the usual excuses:
+
+- **`C-random` (`54.0%`) beat `C` (`51.3%`) by `+2.68%p [+1.50, +3.76]`.** Same penalty count per batch (`~−42`/rollout), random selection. `C` even penalized correct rollouts *less* often than `C-random` (`56.0%` vs `62.0%`), yet lost more accuracy.
+- **`D-shuffle` (`56.0%`) matched `D` (`55.3%`).** Shuffling the signed `Δ` offsets across a batch did not hurt `D` at all (`+0.60%p [−0.45, +1.68]`). `D` stayed close to `A` simply because its net offset was tiny (`−5`/rollout), not because the model used the sign of `Δ`.
+- **Where penalties land matters more than size.** Three runs shared the same `~−40` early penalty mass and landed miles apart: `C-random 54.0%`, `C 51.3%`, and `C-nomarker 45.0%` (single-seed collapse, `KL 1.99`, where exempting marker tokens triggered free-marker loops).
+
+### Two useful side findings from TriviaQA
+
+First, **vanilla static-negative CPMI inverted on open-ended QA.** When a model hallucinates an entity outside the pre-sampled negative pool, every pooled negative drops faster than the gold answer — so a bad retraction scores *positive*. Against blind `Gemma-4-31B-it` (`n=100`), static CPMI agreed only `43%` of the time (`κ = −0.14`, `AUROC 0.387`). Swapping the negative pool for the exact complement `1 − P(A*)` turned the score into a **gold log-odds shift** (`Δ`) and fixed the inversion (`56%` at `τ=0.25`, `67%` at `τ=1.0`, `91.5%` directional on non-idle spans — still below our `70%` G2 target; see [Figure 1](results/figures/fig1_e1_overview.png) and [`results/examples.md`](results/examples.md)).
+
+Second, **Cornell's public checkpoints enter compulsive retraction loops late in training.** Accuracy peaks by `step 212` (`56.5%`) and stalls at `step 424` (`56.6%`). Past that plateau, uncapped retraction density nearly doubles to `3.65` per 100 tokens (`1.96×` base).
+
+![Cornell public checkpoints uncapped retraction density](results/figures/fig3_e1b_cornell.png)
+
+*Figure 3. Cornell public checkpoints (`500 × 4`, uncapped counts). Accuracy plateaus after step 212 while retraction density jumps `1.55 → 3.65` per 100 tokens.*
+
+<details>
+<summary><strong>Full Part 1 tables (TriviaQA E1, E2, E3, and MCQ memorization probes)</strong></summary>
+
+#### TriviaQA E3 & Matched Controls (`1,000 × 4`, step 250)
+
+| Condition | Seed | Acc (95% CI) | Δ vs `A(s0)` | Tok | Uncapped Ep (per 100 tok) | Good % | Last-20 KL |
+|---|---:|---:|---:|---:|---|---:|---:|
+| Base (`Qwen3-4B`) | — | `53.52%` `[50.6, 56.6]` | `−3.21%p` | `511` | `9.20` (`1.80`) | `37.4%` | `0.00` |
+| **A** (`outcome`) | 0 / 1 | `56.70%` / `56.03%` | `—` / `−0.70%p` | `405` / `402` | `4.56` / `4.72` | `39.6%` / `40.3%` | `0.47` / `0.45` |
+| **D-shuffle** *(ctrl)* | 0 | `56.00%` `[53.2, 58.9]` | `−0.73%p` | `394` | `4.26` (`1.08`) | `40.4%` | `0.57` |
+| **D** (`cpmi_offset`) | 0 / 1 | `55.38%` / `55.30%` | `−1.33%p` / `−1.45%p` | `392` / `409` | `4.63` / `4.33` | `41.6%` / `41.2%` | `0.77` / `0.65` |
+| **C-random** *(ctrl)* | 0 | `53.97%` `[51.1, 56.9]` | `−2.68%p` | `318` | `2.17` (`0.68`) | `39.7%` | `1.27` |
+| **B** (`penalize_all`) | 0 | `53.65%` `[50.8, 56.5]` | `−3.01%p` | `345` | `1.34` (`0.39`) | `40.1%` | `1.04` |
+| **C** (`penalize_bad`) | 0 | `51.30%` `[48.5, 54.1]` | `−5.37%p` | `342` | `2.66` (`0.78`) | `40.4%` | `1.13` |
+| **C-nomarker** *(ctrl)* | 0 | `45.00%` `[42.4, 47.8]` | `−11.66%p` | `477` | `10.48` (`2.20`) | `40.0%` | `1.99` |
+
+- **TriviaQA Judge (`n=100`):** Static CPMI `43.0%` (`κ=−0.14`); Gold log-odds shift `56.0%` (`τ=0.25`, `κ=+0.12`) / `67.0%` (`τ=1.0`, `κ=+0.34`, `91.5%` directional on `47/100` non-idle). Full plot: [`fig1_e1_overview.png`](results/figures/fig1_e1_overview.png).
+- **TriviaQA E2 (`n=300` fresh OOS, `seed=101`):** Good `+0.92%p`, Bad `+0.92%p`, Idle `+3.00%p` (unadjusted 5-subgroup multiple testing), Harmful `−0.12%p` → `Good − Bad = 0.00%p [−2.99, +3.27], p = 0.532`, `78.7%` unchanged. Formula-excluded combined (`n=598`): `+0.79%p, p = 0.214` (`80.1%` unchanged).
+- **Cornell MCQ Memorization Probes (`295` probes, `27–40`/bucket, no positive control):** `P_post(hallu) − P_base(hallu)` stayed inside `[−1.47, +1.40]%p` across `A–D` — not detected at this scale. Training curves: [`fig4_e3_results.png`](results/figures/fig4_e3_results.png).
+
+</details>
+
+---
+
+## Part 2 · MATH-500: Suppression Flips Sign
+
+TriviaQA left two obvious open questions. Maybe factual recall simply isn't a task where self-revision can create missing knowledge. And maybe hindsight scores (`Δ`) fail because the policy has no access to the gold answer while generating.
+
+So we moved to **MATH** (`7,496` clean train items from `MATH-lighteval` L1–L5, `0` normalized-text overlap with `MATH-500` test, `max_tokens=2048`) and tested **generation-time observable signals** computed without the gold answer.
+
+### 1. Offline audit: online entropy beats post-hoc `Δ` decisively
+
+On `4,000` frozen `Qwen3-4B` rollouts (`24,095` episodes), `98.8%` of traces contained retractions (`6.97`/rollout). Yet **`86.3%` left the model's forced greedy answer completely unchanged**, with a median pre-retraction top-token confidence of `0.9978`. Whenever `Qwen3-4B` actually finished before the `2,048`-token cap, it was right `97%–99%` of the time. Its main failure mode was compulsive double-checking into truncation (`39%` truncated).
+
+![Math E1 delta distribution and blind Gemma-4 judge AUROC](results/math/figures/01_math_e1_judge_auroc.png)
+
+*Figure 4. Math E1 (`24,095` episodes) and blind `Gemma-4-31B-it` judging (`100` distinct questions: `24 GOOD / 74 IDLE / 2 HARMFUL`). Generation-time signals clear chance cleanly; both post-hoc gold scorers fall below `0.50`.*
+
+Why did post-hoc `Δ` collapse to `AUROC 0.422` (`κ = −0.03`)? Two failure modes stand out in [`results/math/examples.md`](results/math/examples.md):
+
+1. **Logit noise at `P ≈ 1`:** On `math_train_01111`, the model already has the exact midpoint `(5, 2)` and mutters *"Wait, 9 − 5 is 4..."*. Gemma-4 calls it `IDLE`. Because `logit(P)` explodes near `1`, bfloat16 noise turns it into `Δ = +4.37` (`GOOD`). Pre-retraction entropy is `0.0003` — caught immediately.
+2. **Strategy pivots look bad right away:** On `math_train_04860`, the model abandons brute force and switches to modular arithmetic. Gemma-4 calls it `GOOD`. Forcing an immediate answer mid-pivot lowers `P(gold)` and gives `Δ = −12.02` (`HARMFUL`). Pre-retraction entropy is `0.266` — spared cleanly.
+
+Zero-parameter `redundant_recheck` (did the forced greedy answer change?) hit `79.0%` agreement (`κ = +0.268`, `3.4×` GOOD lift). For RL condition **`E`**, we locked **`pre_first_entropy <= 0.165`** (`AUROC 0.654`, fast 1-step KV-cache lookup, `~60%` penalty rate matching `C`) alongside its batch-matched control **`E-random`**.
+
+### 2. Fresh OOS continuation ablation: same weak accuracy lift, 3× token tax
+
+Before running RL, we ran a strictly question-disjoint `E2` continuation test (`300` episodes × `8` continuations, zero overlap with the `100` judge questions) and compared it directly to TriviaQA's fresh `300`.
+
+![Fresh OOS E2 comparison: TriviaQA vs MATH](results/math/figures/02_math_e2_vs_triviaqa.png)
+
+*Figure 5. Keeping vs. deleting a single retraction on strictly out-of-sample episodes (`300 × 8` each). Every accuracy contrast crosses zero; MATH retractions cost roughly `3×` as many tokens (`+28` vs `+9`).*
+
+Single-retraction accuracy effects stayed noisy in both domains (`74.7%` unchanged on MATH vs `78.7%` on TriviaQA; all `Good − Bad` CIs cross zero — our offline E2 accuracy gate was not passed). The real difference sits in Panel B: **every retraction in MATH burns `+28` extra tokens on average**, pushing borderline solutions over the token cap (`−0.83%p` at `2,048`).
+
+### 3. RL on MATH-500: every penalty beats `A`, `E` learns selectivity, and `B` wins all three budgets
+
+We ran `250`-step LoRA-GRPO across `A` (`2` seeds), `B`, `C`, `C-random` (`2` seeds), `E` (`2` seeds), and `E-random` — all converged smoothly (`max KL < 0.16`, see [`04_math_e3_training_curves.png`](results/math/figures/04_math_e3_training_curves.png)). To test whether suppression only helps under tight truncation, we evaluated all `10` checkpoints at **`2,048` (`1×`), `4,096` (`2×`), and `8,192` (`4×`)** tokens.
+
+![Math E3 headline results, online selectivity, budget relaxation, and penalty audit](results/math/figures/03_math_e3_headline.png)
+
+*Figure 6. (A) `MATH-500` accuracy at `2,048` tokens (`500 × 4`, step 250). (B) High-entropy share of retractions on the same rows. (C) Budget relaxation from `2,048` to `8,192` tokens (2-seed means where available). (D) Share of retractions penalized on correct vs. wrong/truncated rollouts during training.*
+
+| Condition | Seeds | `2,048` Acc | `2,048` Tok | `2,048` Ep | Hi-Ent % | `4,096` Acc (Tok) | `8,192` Acc (Tok) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Base (`Qwen3-4B`) | — | `56.8%` | `1,419` | `7.10` | `39.1%` | `68.8%` (`2,044`) | `74.9%` (`2,616`) |
+| **A** (`outcome`) | 2 | `65.8%` | `1,286` | `6.02` | `40.8%` | `80.6%` (`1,755`) | `87.4%` (`2,158`) |
+| **C** (`post-hoc Δ`) | 1 | `70.9%` | `1,198` | `2.82` | `42.8%` | `83.3%` (`1,577`) | `88.4%` (`1,932`) |
+| **C-random** *(ctrl)* | 2 | `71.3%` | `1,178` | `2.64` | `42.9%` | `83.3%` (`1,550`) | `88.6%` (`1,879`) |
+| **E** (`online ent`) | 2 | `71.3%` | `1,183` | `3.02` | **`45.0%`** | `83.4%` (`1,553`) | `89.5%` (`1,861`) |
+| **E-random** *(ctrl)* | 1 | `71.8%` | `1,190` | `2.59` | `42.4%` | `83.9%` (`1,546`) | `89.0%` (`1,890`) |
+| **B** (`penalize_all`) | 1 | **`74.1%`** | **`1,133`** | **`1.43`** | `42.3%` | **`84.6%`** (`1,461`) | **`90.0%`** (`1,740`) |
+
+*Values for 2-seed rows (`A`, `C-random`, `E`) are 2-seed averages; per-seed numbers and 95% bootstrap CIs are in the collapsible table below. Same-condition seed spread at `2,048` is `0.0%p` (`A`), `1.35%p` (`C-random`), and `1.55%p` (`E`).*
+
+Four things happen in Figure 6:
+
+1. **Clean three-tier dose–response at `2,048`:** `0%` penalized (`A 65.8%`) → `~60%` penalized (all six `C`, `C-random`, `E`, `E-random` runs land on the same `70.5%–72.1%` plateau, mean `71.3%`) → `100%` penalized (`B 74.1%`, `+8.25%p` over `A`, `+2.00%p` over `E s0`).
+2. **`B` keeps winning even at `8,192` tokens:** Relaxing the budget `4×` drops truncation to `4.2%–6.6%`, yet `B` still reaches **`90.0%`** (`+2.20%p [+1.05, +3.40]` vs `A s0`, `+2.95%p` vs `A s1`) while saving **`386–450` tokens** and finishing with higher accuracy even *among completed rollouts* (`94.2%` vs `93.4%`).
+3. **`E` genuinely learned conditional control (Panel B):** Both seeds of `E` raised high-entropy retraction share (`45.2% / 44.7%`) cleanly above `A` (`+4.66%p [+2.31, +6.94]` / `+4.17%p`), `E-random` (`+2.80%p [+0.46, +5.07]` / `+2.31%p`), and `B` (`+2.92%p`). Unlike hindsight `Δ`, an online signal is learnable.
+4. **Why `E`'s selectivity did not beat `B` (Panel D):** Auditing all `250` training steps shows `E` put **`71.8%`** of its penalties on *correct* rollouts and only **`39.1%`** on *wrong or truncated* rollouts. By sparing `60.9%` of uncertain retractions, `E` left intact the high-entropy loops that cause truncation on hard Level 4–5 problems. `B` suppressed `100%` of them.
+
+<details>
+<summary><strong>Full Part 2 per-seed table, paired CIs, Level 1–5 breakdown, and training curves</strong></summary>
+
+#### Per-Seed MATH-500 Results (`500 × 4`, step 250)
+
+| Run | `2,048` Acc (95% CI) | `2,048` Tok | `2,048` Ep | Hi-Ent % | `4,096` Acc (Tok) | `8,192` Acc (Tok) | Last-20 KL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `base` | `56.75%` `[52.8, 60.8]` | `1,419` | `7.10` | `39.1%` | `68.80%` (`2,044`) | `74.90%` (`2,616`) | `0.000` |
+| `a_outcome` (s0) | `65.80%` `[61.9, 69.6]` | `1,281` | `6.09` | `40.6%` | `81.05%` (`1,746`) | `87.80%` (`2,126`) | `0.012` |
+| `a_outcome_s1` | `65.80%` `[61.7, 69.7]` | `1,291` | `5.94` | `41.0%` | `80.15%` (`1,764`) | `87.05%` (`2,190`) | `0.011` |
+| `b_penalize_all` | `74.05%` `[70.5, 77.5]` | `1,133` | `1.43` | `42.3%` | `84.60%` (`1,461`) | `90.00%` (`1,740`) | `0.127` |
+| `c_penalize_bad` | `70.85%` `[67.1, 74.6]` | `1,198` | `2.82` | `42.8%` | `83.25%` (`1,577`) | `88.35%` (`1,932`) | `0.064` |
+| `c_random` (s0) | `72.00%` `[68.3, 75.5]` | `1,155` | `2.54` | `43.0%` | `84.25%` (`1,507`) | `89.50%` (`1,824`) | `0.080` |
+| `c_random_s1` | `70.65%` `[66.7, 74.4]` | `1,201` | `2.73` | `42.7%` | `82.25%` (`1,593`) | `87.60%` (`1,934`) | `0.061` |
+| `e_online_low_ent` (s0) | `72.05%` `[68.2, 75.7]` | `1,159` | `2.75` | `45.2%` | `83.25%` (`1,511`) | `89.80%` (`1,792`) | `0.073` |
+| `e_online_low_ent_s1` | `70.50%` `[66.7, 74.1]` | `1,207` | `3.29` | `44.7%` | `83.60%` (`1,595`) | `89.10%` (`1,931`) | `0.051` |
+| `e_random` | `71.80%` `[68.0, 75.3]` | `1,190` | `2.59` | `42.4%` | `83.85%` (`1,546`) | `89.00%` (`1,890`) | `0.069` |
+
+#### Key Paired Contrasts (2,000× question-cluster bootstrap)
+
+- `B − A(s0)`: `2k` **`+8.25%p [+6.40, +10.20]`** (`−148` tok) · `4k` **`+3.55%p [+2.30, +4.85]`** (`−285` tok) · `8k` **`+2.20%p [+1.05, +3.40]`** (`−386` tok)
+- `B − E(s0)`: `2k` **`+2.00%p [+0.80, +3.20]`** · `4k` **`+1.35%p [+0.15, +2.60]`** · `8k` `+0.20%p [−0.80, +1.30]`
+- `E(s0) − E-random`: `2k` `+0.25%p [−0.95, +1.45]` (hi-ent **`+2.80%p [+0.46, +5.07]`**) · `4k` `−0.60%p [−1.80, +0.50]` · `8k` `+0.80%p [−0.40, +2.05]`
+- `C-random(s0 / s1) − C`: `2k` `+1.15%p` / `−0.20%p` · `4k` `+1.00%p` / `−1.00%p` · `8k` `+1.15%p` / `−0.75%p`
+- **Level 5 (`2k → 4k → 8k`):** Base `26.3 → 41.2 → 48.9%` · `A(s0)` `37.5 → 60.6 → 75.0%` · `B` `48.9 → 66.8 → 79.8%` · `E(s0)` `46.8 → 65.7 → 80.6%`
+
+![Math E3 training curves](results/math/figures/04_math_e3_training_curves.png)
+
+</details>
+
+---
+
+## Why This Happened
+
+Keeping raw observations separate from our interpretation:
+
+- **What the data directly shows:** Post-hoc `Δ` failed in RL across both domains. Online entropy (`E`) is learnable and shifts retraction composition, yet global suppression (`B`) beat every selective rule on MATH-500 accuracy and token efficiency across `2,048`, `4,096`, and `8,192` tokens.
+- **Our interpretation (untested):** `Qwen3-4B` arrives already reasoning-tuned and heavily over-cautious on MATH (`98.8%` of traces retract, `86.3%` without changing their answer). Within `250` LoRA steps, blanket suppression (`B`) sits in a sweet spot — stripping out compulsive re-checks without cutting deep enough to harm real error correction. On TriviaQA, the same pressure removes tentative recall without fixing missing facts.
+- **Open hypothesis:** Selective control (`E`) might only overtake `B` when (1) longer or stronger RL pushes `B` past the point where it loses genuine self-correction, or (2) the task/model starts under-retracting on harder problems (e.g., AIME or a non-reasoning base model).
 
 ---
 
 ## Method
 
-- **Retraction episodes (`sfr/retraction.py`):** Rule-based detector matching self-revision markers (`Wait`, `Actually`, `No,`, `Hold on`, `Or maybe`, `Let me think again`, `Let me double-check`, etc.) inside `<think>...</think>`, grouping up to 3 sentences until the next marker (capped at 12 scored episodes/rollout during scoring and training; uncapped counts reported alongside capped counts for both E1b and E3).
-- **Gold log-odds shift (`sfr/cpmi.py`, exact-complement variant of CPMI):** Motivated by Lee et al. (2026) when replacing explicit negative sampling with the exact complement `1 − P(A*)`. Using frozen `Qwen3-4B`, we force-close the trace immediately before (`<r`) and after (`≤r`) each episode with `</think>\n\n<answer>` and sum probabilities over a prefix-free set of canonical gold aliases (prioritizing TriviaQA's primary `value` forms):
-  $$\Delta(r) = \operatorname{logit} P_{\text{ref}}(A^*_{\text{pf}} \mid \le r) - \operatorname{logit} P_{\text{ref}}(A^*_{\text{pf}} \mid < r)$$
-  At `τ = 0.25`: **Good** (`Δ > 0.25`), **Idle** (`|Δ| ≤ 0.25`), **Harmful** (`Δ < −0.25`), **Bad** (`Δ ≤ 0.25`).
-- **Decoupled token-level advantage (`sfr/advantage.py`, following SRaR):** Given Cornell outcome rewards `r ∈ {1.0, 0.2, 0.0}` and group-normalized `A_out = (r − μ) / (σ + ε)`, each scored retraction span receives a token-level offset (`λ = 0.35`, `τ = 0.25`, `s = 2.0`, Schulman k3 `kl_coef = 0.04`):
-  - **Primary conditions:** `outcome` (`0`), `penalize_all` (`−λ`), `penalize_bad` (`−λ` if `Δ ≤ τ`), `cpmi_offset` (`λ · clip(Δ/s, −1, 1)`).
-  - **Diagnostic controls:** `penalize_random` (within-batch random permutation of the `Δ ≤ τ` mask, exact matched penalty count), `cpmi_shuffle` (within-batch random permutation of `Δ` values, exact matched offset multiset), `penalize_bad_nomarker` (`penalize_bad` applied only after stripping leading retraction marker chains).
+1. **Retraction detection (`sfr/retraction.py`):** Matches `20` English self-revision markers (`Wait`, `Actually`, `Hold on`, `Or maybe`, `Let me double-check`, …) inside `<think>...</think>`, grouping up to 3 sentences per episode. Training scores and applies offsets to the first `12` episodes per rollout; evaluation always reports uncapped counts alongside capped counts.
+2. **Post-hoc gold log-odds shift (`sfr/cpmi.py`):** Using the frozen reference model, we force-close the trace immediately before (`<r`) and after (`≤r`) an episode with `\n</think>\n\n<answer>` and sum probabilities over prefix-free gold variants (appending `</answer>` on math so `"4"` cannot absorb `"42"`):
+   $$\Delta(r) = \operatorname{logit} P_{\text{ref}}(A^*_{\text{pf}} \mid \le r) - \operatorname{logit} P_{\text{ref}}(A^*_{\text{pf}} \mid < r)$$
+3. **Online observable signals (`sfr/cpmi.py`, gold-free):** Computed in the same shared KV-cache pass at `<r` and `≤r` — pre-retraction answer entropy (`pre_first_entropy`, `pre_seq_entropy`), self-certainty shift (`H(<r) − H(≤r)`), and zero-parameter `redundant_recheck` (whether the forced greedy answers match).
+4. **Decoupled token-level GRPO (`sfr/advantage.py`, `scripts/train_grpo.py`):** Outcome rewards `r ∈ {1.0, 0.2, 0.0}` are group-normalized (`8` rollouts/question) into `A_out`. Scored retraction tokens receive an additive offset (`λ = 0.35`, `kl_coef = 0.04` Schulman k3, `lr = 3e-6`, LoRA `r=32, α=64`, `250` steps = `2,000` questions):
+   - `A` (`outcome`): `0`
+   - `B` (`penalize_all`): `−λ` on all episodes
+   - `C` (`penalize_bad`): `−λ` if `Δ ≤ 0.25`
+   - `E` (`online_penalize_bad`): `−λ` if `pre_first_entropy ≤ 0.165`
+   - `C-random` / `E-random`: exact per-batch penalty count permuted uniformly at random
 
 ---
 
-## Detailed Results
+## Quick Start
 
-### E1: Retraction Anatomy & Cross-Family Judge Validation
-
-![E1 Overview](results/figures/fig1_e1_overview.png)
-
-*Note on Panel B:* Accuracy by bad-retraction count (`0 bad → 91.6%`, `3+ → 28.0%`) is purely **descriptive**, not validation evidence — because `Δ` sums roughly telescope to the total log-odds shift over the trace and harder questions produce longer traces with more retractions.
-
-| Scorer / Threshold | Gemma-4 Blind Judge Binary Agr. (`κ`) | 3-Way Agr. | Conditional Good vs. Harmful Agr. (subset `n`) | Judge `GOOD` Rate (G / I / H) | G2 Gate (`≥70%` bin) |
-|---|---:|---:|---:|---|---|
-| Static-negative CPMI (`τ = 0.05`, n=100) | `43.0%` (`−0.14`) | `29.0%` | `41.3%` (`19/46`) | `28% / 36% / 48%` (inverted) | Failed |
-| Gold log-odds shift (`τ = 0.25`, n=100) | `56.0%` (`+0.12`) | `40.0%` | `73.7%` (`28/38`) | `38% / 36% / 16%` | Below target |
-| Gold log-odds shift (`τ = 1.00`, n=100) | `67.0%` (`+0.34`) | `55.0%` | `91.5%` (`43/47`) | `58% / 40% / 8%` | Below target |
-
-### E2: Out-of-Sample Continuation Ablation (`τ = 0.25`, `k = 8` continuations each)
-
-![E2 Fresh OOS Ablation](results/figures/fig2_e2_ablation.png)
-
-**Primary result — Fully out-of-sample fresh 300 episodes (`results/e2_fresh300_summary.json`, `seed = 101`, zero overlap with formula or `τ` selection):**
-
-| Category (`τ = 0.25`) | Episodes (`n_q`) | `Δ Acc` (`after − before`, 95% CI) | `Δ Length` (tokens, 95% CI) | `Δacc = 0` Rate |
-|---|---:|---:|---:|---:|
-| Good (`Δ > +0.25`) | `150` (`137`) | `+0.92%p` `[−1.32, +3.32]` | `+8.5` `[−7.3, +24.5]` | — |
-| Idle\* (`\|Δ\| ≤ 0.25`) | `50` (`49`) | `+3.00%p` `[+0.51, +5.75]` | — | — |
-| Harmful (`Δ < −0.25`) | `100` (`97`) | `−0.12%p` `[−2.68, +2.35]` | — | — |
-| All Bad (`Δ ≤ +0.25`) | `150` (`139`) | `+0.92%p` `[−1.10, +2.68]` | `+9.9` `[−4.8, +24.5]` | — |
-| **Good − Bad (fresh `n=300`)** | `300` | **`0.00%p`** `[−2.99, +3.27]`, **`p = 0.532`** | `−1.5` | **`78.7%`** (`236/300`) |
-
-**Secondary — Formula-selection-excluded combined (`results/e2_oos598_summary.json`, `n = 598`, combining fresh 300 with 298 episodes used during `τ` selection):**
-`Good +0.67%p [−0.76, +2.19]`, `Idle* +1.90%p [+0.41, +3.71]`, `Harmful −1.03%p [−2.94, +0.66]`, `All Bad −0.13%p [−1.54, +1.20]` → `Good − Bad = +0.79%p [−1.32, +2.84], p = 0.214` (`80.1%` unchanged; Bad `Δ Length = +12.1 tok [+0.3, +23.2]`).
-*\*Multiple-comparison note: Across 5 unadjusted subgroup/contrast tests (Good, Idle, Harmful, All Bad, Good−Bad), the positive Idle shift (`+3.00%p` fresh / `+1.90%p` combined) runs opposite to the "idle retractions are bad" hypothesis and can arise by chance under multiple testing.*
-*(Archived mixed run `results/e2_summary.json`, which included 300 episodes inspected during formula selection: `+1.98%p, p = 0.0175`.)*
-
-### E1b: Cornell Public Checkpoints (`500` test questions × `4` rollouts, `τ = 0.25`)
-
-![E1b Cornell Checkpoints](results/figures/fig3_e1b_cornell.png)
-
-| Checkpoint | Test Acc (95% CI) | Format OK | Tokens | **Uncapped Ep** (`>12` %) | **Uncapped Density** (ep/100 tok) | Capped Ep (First 12: Good / Bad) |
-|---|---:|---:|---:|---:|---:|---|
-| `Qwen3-4B` Base (step 0) | `53.6%` `[49.5, 57.6]` | `83.8%` | `517.4` | `9.65` (`26.0%`) | `1.86` | `6.32` (`2.35` / `3.97`) |
-| Cornell `step212` | `56.5%` `[52.3, 60.5]` | `96.0%` | `405.5` | `6.29` (`13.2%`) | `1.55` | `5.40` (`2.04` / `3.36`) |
-| Cornell `step424` | `56.6%` `[52.2, 60.5]` | `98.4%` | `317.9` | **`11.62`** (`35.6%`) | **`3.65` (`1.96×`)** | `8.61` (`3.28` / `5.33`) |
-
-### E3: Primary Toy GRPO (`A–D`) and Matched Diagnostic Controls (fixed endpoint `step 250`, `1,000` test questions × `4`)
-
-![E3 Primary Conditions](results/figures/fig4_e3_results.png)
-
-![E3 Diagnostic Controls](results/figures/fig5_e3_diagnostics.png)
-
-| Condition | Seed | Test Acc (95% CI\*) | Paired `Δ` vs `A(s0)` | Fmt OK | Tokens | Capped Ep (G / B) | **Uncapped Ep (dens/100 tok)** | Good Share | Last-20 KL | Step 1–60 Offset |
-|---|---:|---:|---:|---:|---:|---|---|---:|---:|---:|
-| `Base` (`Qwen3-4B`) | — | `53.52%` `[50.6, 56.6]` | `−3.21%p` `[−4.44, −2.11]` | `83.8%` | `511.4` | `6.24` (`2.34`/`3.91`) | `9.20` (`1.80`, `24.7%` >12) | `37.4%` | `0.00` | `0.0` |
-| **A: Outcome only** | 0 | **`56.70%`** `[53.8, 59.7]` | `—` | `96.1%` | `405.1` | `4.22` (`1.67`/`2.55`) | `4.56` (`1.12`) | `39.6%` | `0.47` | `0.0` |
-| **A: Outcome only** | 1 | **`56.03%`** `[53.2, 59.0]` | `−0.70%p` `[−1.65, +0.28]` | `95.9%` | `401.5` | `4.31` (`1.73`/`2.57`) | `4.72` (`1.18`) | `40.3%` | `0.45` | `0.0` |
-| **D-shuffle** *(ctrl)* | 0 | **`56.00%`** `[53.2, 58.9]` | `−0.73%p` `[−1.86, +0.28]` | `97.4%` | `394.2` | `4.03` (`1.63`/`2.40`) | `4.26` (`1.08`) | `40.4%` | `0.57` | `−3.0` |
-| **D: Signed Δ offset** | 0 | `55.38%` `[52.5, 58.3]` | `−1.33%p` `[−2.48, −0.25]` | `96.3%` | `392.2` | `4.49` (`1.87`/`2.62`) | `4.63` (`1.18`) | `41.6%` | `0.77` | `−5.0` |
-| **D: Signed Δ offset** | 1 | `55.30%` `[52.4, 58.4]` | `−1.45%p` `[−2.51, −0.38]` | `96.0%` | `409.1` | `4.16` (`1.72`/`2.45`) | `4.33` (`1.06`) | `41.2%` | `0.65` | `−5.4` |
-| **C-random** *(ctrl)* | 0 | `53.97%` `[51.1, 56.9]` | `−2.68%p` `[−3.94, −1.45]` | `97.9%` | `317.8` | `2.17` (`0.86`/`1.31`) | `2.17` (`0.68`) | `39.7%` | `1.27` | `−42.0` |
-| **B: Penalize all** | 0 | `53.65%` `[50.8, 56.5]` | `−3.01%p` `[−4.26, −1.81]` | `98.4%` | `344.9` | `1.34` (`0.54`/`0.80`) | `1.34` (`0.39`) | `40.1%` | `1.04` | `−65.8` |
-| **C: Penalize bad** | 0 | `51.30%` `[48.5, 54.1]` | `−5.37%p` `[−6.70, −4.11]` | `92.8%` | `341.7` | `2.65` (`1.07`/`1.58`) | `2.66` (`0.78`) | `40.4%` | `1.13` | `−41.6` |
-| **C-nomarker** *(ctrl)* | 0 | `45.00%` `[42.4, 47.8]` | `−11.66%p` `[−13.29, −10.16]` | `83.4%` | `476.6` | `8.00` (`3.20`/`4.80`) | **`10.48` (`2.20`, `33.7%` >12)** | `40.0%` | `1.99` | `−39.3` |
-
-*\*CIs reflect question-level cluster bootstrap only and do not include training-seed variance (`A s0 vs s1` = `0.70%p`). Uncapped counts are stored in `results/e3_uncapped_summary.json`.*
-
-**Key paired diagnostic contrasts (`results/e3_diagnostics_summary.json`):**
-- `C-random − C`: **`+2.68%p`** `[+1.50, +3.76]` (random masking beats `Δ ≤ 0.25` targeting despite penalizing correct rollouts slightly *more*: `62.0%` vs `56.0%`)
-- `C-nomarker − C`: **`−6.29%p`** `[−7.67, −4.99]`, capped episodes `+5.35`/rollout (uncapped `10.48`, `2.20`/100 tok — single-seed collapse with free-marker inflation)
-- `D-shuffle − D(s0)`: **`+0.60%p`** `[−0.45, +1.68]` (non-significant; no accuracy benefit from signed `Δ` labels detected)
-- `D(s1) − A(s1)`: **`−0.75%p`** `[−1.81, +0.28]` (2-seed averages: `A 56.36%` vs `D 55.34%`)
-
-*Training-curve note:* `step 200` snapshots for `A–D` are archived in `results/e3_eval_step200_summary.json` (`A 56.05%`, `B 54.15%`, `C 53.92%`, `D 55.17%`); `step 250` is the fixed evaluation endpoint.
-
-**Cornell 4-Option MCQ Memorization Probe (`295` probes, `step 250`, `P_post(hallu) − P_base(hallu)`):**
-
-| Condition | Own Bad Retractions (`n`) | Own Good Retractions (`n`) | Unseen Control (`n=32`) |
-|---|---:|---:|---:|
-| A (`outcome`) | `−0.89%p` `[−1.80, −0.13]` (`40`) | `−0.17%p` `[−0.80, +0.35]` (`27`) | `−0.11%p` `[−1.21, +0.93]` |
-| B (`penalize_all`) | `−1.47%p` `[−4.32, +0.76]` (`31`) | `+1.40%p` `[−0.73, +3.43]` (`35`) | `+0.15%p` `[−1.33, +2.02]` |
-| C (`penalize_bad`) | `+0.55%p` `[−0.92, +2.34]` (`37`) | `+0.65%p` `[−0.43, +2.10]` (`30`) | `+0.07%p` `[−1.60, +2.05]` |
-| D (`cpmi_offset`) | `+0.26%p` `[−1.67, +2.89]` (`33`) | `−0.37%p` `[−1.39, +0.47]` (`30`) | `+0.04%p` `[−0.88, +1.02]` |
-
----
-
-## Discussion (Interpretations Distinguished From Data)
-
-Combining E1/E2 and the four diagnostic controls suggests the following interpretations (all inferences beyond the raw numbers above):
-1. **Weak, hindsight-only signal and within-trace targeting:** At the training threshold (`τ = 0.25`), the scorer only agrees with `Gemma-4` `56%` of the time, E2 separation was not reproduced out-of-sample (`78.7%` unchanged), and whether a retraction raises `P(gold)` depends on the unobserved ground-truth answer. In `C` vs `C-random`, `C` actually penalized correct rollouts *less* often (`56.0%` vs `62.0%`), yet lost `−2.68%p` more accuracy — consistent with the hypothesis that targeting `Δ ≤ 0.25` penalizes exploratory/uncertain reasoning spans within traces.
-2. **Where penalties land matters more than total magnitude alone; KL drift co-occurs with accuracy drop:** Across the 9 RL runs, final 20-step KL co-occurs tightly with test accuracy (`r = −0.94`), but both are joint outcomes of training rather than a proven causal chain. Total early offset correlates more weakly (`r = +0.57`), and three conditions with nearly identical total offset (`~−40`/rollout) diverge sharply (`C-random 54.0%`, `C 51.3%`, `C-nomarker 45.0%`). Meanwhile, `D-shuffle` (`56.00%`) matches `D` (`55.34%`), so no accuracy benefit from signed `Δ` labels was detected beyond `D`'s smaller net offset (`−5`/rollout).
-3. **Why surface-marker spillover is not needed as the primary explanation:** Although `C-nomarker` collapsed (`45.00%`, `KL = 1.99`, single seed) and cannot cleanly test spillover because marker-only sentences were penalty-exempt, the invariance of good-retraction share (`~40%`) across all 9 runs and `C-random > C` already indicate that the policy could not separate good from bad retractions regardless of marker tokens.
-4. **Task structure (untested speculation):** On factual-recall QA (TriviaQA), self-retraction rarely synthesizes missing parametric knowledge and may mainly reflect epistemic uncertainty. Whether verifier-free retraction shaping behaves differently on multi-step mathematical or deductive reasoning remains untested here.
-
----
-
-## Repository Structure
-
-```text
-stable-flexible-revision/
-├── sfr/                       # Core library
-│   ├── data.py                # TriviaQA split (3,609 train / 1,000 test)
-│   ├── prompts.py             # Cornell Figure-9 prompt template
-│   ├── reward.py              # Answer extraction & outcome reward (1.0 / 0.2 / 0.0)
-│   ├── retraction.py          # Rule-based retraction detector + marker-chain stripping
-│   ├── cpmi.py                # Gold log-odds shift (exact_complement) & static_cpmi scorer
-│   └── advantage.py           # SRaR-style decoupled offsets + matched random/shuffle controls
-├── scripts/                   # End-to-end reproducible CLI scripts
-│   ├── generate.py            # vLLM rollout generation (supports --lora)
-│   ├── sample_negatives.py    # Static negative pool sampling (static_cpmi ablation)
-│   ├── label_episodes.py      # Batched KV-cache episode scoring (cap=12)
-│   ├── judge_episodes.py      # Cross-family Gemma-4 blind judge & 30-case human sheet
-│   ├── e1_stats.py            # E1 anatomy summary & example dumps
-│   ├── e1b_stats.py           # Paired cluster-bootstrap comparison across runs
-│   ├── e2_ablation.py         # Before/after continuation sampling (supports --exclude)
-│   ├── e2_stats.py            # Question-cluster bootstrap for E2
-│   ├── train_grpo.py          # Single-GPU LoRA GRPO (vLLM + PEFT + Schulman k3 KL)
-│   ├── memorization_probe.py  # Cornell Eq. 1 4-option MCQ builder & evaluator
-│   └── make_figures.py        # Reproduces all 5 figures in results/figures/
-├── results/                   # Committed JSON summaries, 5 figures, and example cards
-│   ├── figures/               # fig1_e1_overview.png .. fig5_e3_diagnostics.png
-│   ├── examples.md            # Verbatim example cards (incl. static inversion & C-nomarker)
-│   ├── human_check_30_blind.md# Blind 30-case human annotation sheet (pending annotation)
-│   └── *.json                 # Exact summaries (E1, E2 fresh/combined, E1b/E3 uncapped, diag)
-├── NOTICE  LICENSE  CITATION.cff
-```
-
----
-
-## Reproduction
+Everything runs on a single 96 GB GPU (vLLM generation + PEFT training share the card; `disable_adapter()` supplies the frozen reference model).
 
 ```bash
 source env.sh
-# Exact TriviaQA split (3,609 train / 1,000 test, seed 0) is tracked in data/
-# To regenerate from raw parquet: python -m sfr.data data/raw/triviaqa_rc_nocontext_train.parquet data
 
-# E1 generation & scoring
-python scripts/generate.py --model Qwen/Qwen3-4B --data data/triviaqa_train.jsonl \
-  --limit 1000 --n 8 --out runs/e1/qwen3-4b_train1000_n8.jsonl
-python scripts/label_episodes.py --model Qwen/Qwen3-4B --rollouts runs/e1/qwen3-4b_train1000_n8.jsonl \
-  --mode exact_complement --out runs/e1/ec_labeled_shard0.jsonl
+# 1. Build leak-checked MATH split (7,498 train / 500 test, asserts 0 text overlap)
+python -m sfr.math_task .cache/hf data/math
 
-# Fresh out-of-sample E2 (excluding all prior formula/tau-tuning episodes)
-python scripts/e2_ablation.py --model Qwen/Qwen3-4B --rollouts runs/e1/qwen3-4b_train1000_n8.jsonl \
-  --labeled runs/e1/ec_labeled_shard*.jsonl --tau 0.25 --per_kind 150 --k 8 --seed 101 \
-  --exclude runs/e2/ablation_300_k8.jsonl runs/e2/ec_ablation_300_k8.jsonl \
-  --out runs/e2/ec_ablation_fresh300_s101.jsonl
-
-# E3 & diagnostic controls
-# Conditions: outcome | penalize_all | penalize_bad | cpmi_offset | penalize_random | cpmi_shuffle | penalize_bad_nomarker
+# 2. Train online Condition E (MATH, 250 steps, 2,048 token budget)
 python scripts/train_grpo.py \
-  --model Qwen/Qwen3-4B --train_data data/triviaqa_train.jsonl \
-  --condition penalize_random --out_dir runs/e3/c_random \
-  --limit 2000 --batch_q 8 --n 8 --temperature 0.7 --max_tokens 1024 \
-  --lr 3e-6 --lora_r 32 --lora_alpha 64 --kl_coef 0.04 \
-  --lam 0.35 --tau 0.25 --scale 2.0 --score_mode exact_complement --seed 0
+  --model Qwen/Qwen3-4B --train_data data/math/math_train.jsonl --task math --levels 1,2,3,4,5 \
+  --condition online_penalize_bad --online_rule low_pre_first_entropy --online_thresh 0.165 \
+  --out_dir runs/math/e3/e_online_low_ent --limit 2000 --batch_q 8 --n 8 \
+  --max_tokens 2048 --max_model_len 4096 --lr 3e-6 --kl_coef 0.04 --lam 0.35 --seed 0
 
-# Reproduce all 5 figures
-python scripts/make_figures.py --results results --runs runs --fig_dir results/figures --tau 0.25
+# 3. Evaluate on MATH-500 (set --max_tokens 2048 / 4096 / 8192)
+python scripts/generate.py \
+  --model Qwen/Qwen3-4B --lora runs/math/e3/e_online_low_ent/ckpt_step0250 \
+  --data data/math/math_test500.jsonl --task math --limit 500 --n 4 --max_tokens 2048 \
+  --out runs/math/eval/e_online_low_ent_test500_n4.jsonl
+
+# 4. Reproduce all figures (Part 1 + Part 2)
+python scripts/make_figures.py --results results --runs runs --fig_dir results/figures
+python scripts/make_math_figures.py --root . --figs 1,2,3,4,5
 ```
+
+<details>
+<summary><strong>Repository layout &amp; TriviaQA reproduction commands</strong></summary>
+
+```text
+stable-flexible-revision/
+├── sfr/
+│   ├── data.py, prompts.py, reward.py   # TriviaQA split, Cornell Figure-9 prompt, grader
+│   ├── math_task.py                     # Zero-leakage MATH split & SymPy grader
+│   ├── retraction.py                    # 20-marker retraction detector + marker stripping
+│   ├── cpmi.py                          # Gold log-odds shift, static CPMI, & online signals
+│   └── advantage.py                     # SRaR-style offsets + batch-matched random controls
+├── scripts/
+│   ├── generate.py, label_episodes.py   # vLLM sampling & batched KV-cache scoring
+│   ├── judge_episodes.py, judge_math_episodes.py  # Blind Gemma-4-31B-it judging
+│   ├── e2_ablation.py                   # Out-of-sample continuation ablation
+│   ├── train_grpo.py                    # Single-GPU LoRA GRPO (--task triviaqa|math)
+│   ├── eval_math_e3.py, eval_math_budgets.py      # Cluster-bootstrap stats & training audit
+│   └── make_figures.py, make_math_figures.py      # Reproduces all 10 figures
+├── results/
+│   ├── figures/                         # Part 1 TriviaQA figures (fig1..fig5)
+│   ├── examples.md                      # TriviaQA example cards
+│   └── math/
+│       ├── figures/                     # Part 2 MATH + synthesis figures (01..05)
+│       ├── examples.md                  # MATH judge failure & overthinking examples
+│       ├── notion_package/              # Korean follow-up report + 5 PNGs
+│       └── *.json                       # Phase 1 gate, 2k/4k/8k summaries, training audit
+└── NOTICE  LICENSE  CITATION.cff
+```
+
+```bash
+# TriviaQA E3 reproduction
+# Conditions: outcome | penalize_all | penalize_bad | cpmi_offset
+#             penalize_random | cpmi_shuffle | penalize_bad_nomarker
+python scripts/train_grpo.py \
+  --model Qwen/Qwen3-4B --train_data data/triviaqa_train.jsonl --task triviaqa \
+  --condition penalize_random --out_dir runs/e3/c_random \
+  --limit 2000 --batch_q 8 --n 8 --max_tokens 1024 \
+  --lr 3e-6 --kl_coef 0.04 --lam 0.35 --tau 0.25 --scale 2.0 --seed 0
+```
+
+</details>
 
 ---
 
 ## Limitations
 
-- **Unregularized RL instability (`KL = 0, lr = 1e-5`):** Initial E3 runs without KL collapsed across all 4 conditions after steps 90–130 (`grad_norm` spiking `0.09 → 1.40`, `C` collapsing to 16-token `<think> Okay</think>`). All reported results use Schulman k3 `kl_coef = 0.04` and `lr = 3e-6`.
-- **Scoring cap (`12` episodes/rollout):** Both episode scoring and RL offset assignment capped scored episodes at the first 12 per rollout; episodes 13+ received no offset during training. Uncapped retraction counts are reported separately for E1b and E3.
-- **Toy scale & seed variance:** LoRA (`r = 32, α = 64`), `2,000` training questions (`250` steps), single model family (`Qwen3-4B`), single open-ended factual QA dataset (`TriviaQA`), 2 seeds on `A` and `D` and 1 seed on `B`, `C`, and the three diagnostic controls.
-- **Memorization probe power & human audit:** Memorization probes have `27–40` items/bucket without a positive control; the 30-case blind human check ([`results/human_check_30_blind.md`](results/human_check_30_blind.md)) has not yet been annotated.
+- **Scale:** One backbone (`Qwen3-4B`, already reasoning-tuned), LoRA `r=32`, `250` steps (`2,000` questions). Longer runs or non-reasoning base models could shift where `B` and `E` cross.
+- **Seed coverage:** Two seeds on TriviaQA `A`/`D` and MATH `A`/`C-random`/`E`; one seed on `B`, `C`, and `E-random`. Treat `~1–1.5%p` differences on MATH (`~0.7%p` on TriviaQA) as within seed noise.
+- **Judging & threshold selection:** Offline judging relies on a single LLM (`gemma-4-31B-it`, `100` items per task) with no human annotation. Condition `E`'s threshold (`0.165`) was picked on those `100` MATH judge items (E2 and MATH-500 were completely held out).
+- **Detector & grader edges:** Retractions are rule-detected and capped at `12`/rollout during training. On MATH, `1` of `100` judge traces used a unicode radical (`4√2`) that our LaTeX/SymPy grader missed; we kept the grader frozen mid-experiment for consistency across all runs.
+- **Unregularized RL instability:** Early TriviaQA runs at `kl_coef = 0, lr = 1e-5` collapsed after steps `90–130`. All reported runs use Schulman k3 `kl_coef = 0.04` and `lr = 3e-6`.
 
 ---
 
-## References & Attribution
+## References
 
-See [`NOTICE`](NOTICE) for full attributions:
-- Atmakuru & Goyal (2026), *LLMs Memorize Their Own Hallucinations During Post-Training*, [arXiv:2611.26863](https://arxiv.org/abs/2611.26863) & checkpoints [`6Anirudh/triviaQA-4B-steps`](https://huggingface.co/6Anirudh/triviaQA-4B-steps).
-- Lee et al. (2026), *Efficient Process Reward Modeling via Contrastive Mutual Information (CPMI)*, [ACL 2026](https://aclanthology.org/2026.acl-long.1744/).
-- *Step-wise Rubric Rewards for LLM Reasoning (SRaR)*, [arXiv:2605.17291](https://arxiv.org/abs/2605.17291) (Apache-2.0 decoupled advantage design).
-- Lightman et al. (2023), *Let's Verify Step by Step*.
+Full attributions are in [`NOTICE`](NOTICE) and [`CITATION.cff`](CITATION.cff).
+
+- Atmakuru & Goyal (2026), *LLMs Memorize Their Own Hallucinations During Post-Training*, [arXiv:2611.26863](https://arxiv.org/abs/2611.26863) · Checkpoints [`6Anirudh/triviaQA-4B-steps`](https://huggingface.co/6Anirudh/triviaQA-4B-steps)
+- Lee et al. (2026), *Efficient Process Reward Modeling via Contrastive Mutual Information (CPMI)*, [ACL 2026](https://aclanthology.org/2026.acl-long.1744/)
+- *Step-wise Rubric Rewards for LLM Reasoning (SRaR)*, [arXiv:2605.17291](https://arxiv.org/abs/2605.17291)
+- Lightman et al. (2023), *Let's Verify Step by Step*
