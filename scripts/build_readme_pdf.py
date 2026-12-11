@@ -23,6 +23,7 @@ PREAMBLE = r"""\documentclass[10pt,a4paper]{article}
 \usepackage{tabularx}
 \usepackage{colortbl}
 \usepackage{graphicx}
+\usepackage{needspace}
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{enumitem}
@@ -424,11 +425,11 @@ def convert_markdown(md_text: str, root: Path) -> str:
                 i = j + 1
             else:
                 i += 1
-            width = r"0.95\linewidth" if not in_details else r"0.93\linewidth"
+            width = r"1.0\linewidth" if not in_details else r"0.98\linewidth"
             out.append(r"\begin{center}\begin{minipage}{\linewidth}\centering")
-            out.append(r"\includegraphics[width=" + width + r",height=0.42\textheight,keepaspectratio]{" + str(img_path) + "}")
+            out.append(r"\includegraphics[width=" + width + r",height=0.68\textheight,keepaspectratio]{" + str(img_path) + "}")
             if cap:
-                out.append(r"\par\vspace{3pt}\parbox{0.94\linewidth}{\footnotesize\color{muted}\textit{" + render_inline(cap) + "}}")
+                out.append(r"\par\vspace{3pt}\parbox{0.98\linewidth}{\footnotesize\color{muted}\textit{" + render_inline(cap) + "}}")
             out.append(r"\end{minipage}\end{center}")
             continue
 
@@ -488,6 +489,8 @@ def convert_markdown(md_text: str, root: Path) -> str:
         if joined.startswith("*") and joined.endswith("*") and not joined.startswith("**"):
             out.append(r"{\footnotesize\color{muted}\textit{" + render_inline(joined[1:-1]) + r"}}\par")
         else:
+            if joined.endswith(":") and len(joined) < 90:
+                out.append(r"\needspace{5\baselineskip}")
             out.append(render_inline(joined) + "\n")
 
     close_lists()
